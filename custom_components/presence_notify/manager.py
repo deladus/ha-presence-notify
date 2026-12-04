@@ -26,16 +26,24 @@ import re
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.core import Context, Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util, slugify
 
+from .archive import Archive, SenderTracker
 from .const import (
     ACTION_PREFIX,
+    CONF_AI_SINGLE,
     CONF_AI_TASK,
+    CONF_ARCHIVE_MAX,
+    CONF_REPLAY_COUNT,
+    DEFAULT_ARCHIVE_MAX,
+    DEFAULT_REPLAY_COUNT,
+    KIND_ASK,
+    KIND_SEND,
     CONF_DOOR_WINDOW,
     CONF_EMERGENCY_INTERVAL,
     CONF_EMERGENCY_REPEATS,
@@ -165,6 +173,21 @@ TEXTS = {
             "nur mit dem Ansagetext.\n\nMeldungen:\n{items}"
         ),
         "item_repeat": " [{n}-mal aufgetreten, zuerst {first}]",
+        "replay_none": "Es gibt keine Meldungen.",
+        "replay_fallback_one": "Die letzte Meldung: ",
+        "replay_fallback": "Die letzten {n} Meldungen: ",
+        "replay_prompt": (
+            "Du bekommst die letzten Smart-Home-Meldungen (Format: Datum Uhrzeit "
+            "Titel: Text), älteste zuerst. Jemand hat gefragt, was es Neues gibt. "
+            "Fasse sie zu EINER kurzen, natürlich klingenden Ansage auf Deutsch "
+            "zusammen, die ein Sprachassistent vorliest. Regeln: Neueste zuerst; "
+            "Gleiches oder Ähnliches zusammenfassen statt wiederholen; ungefähre "
+            "Uhrzeit oder 'vorhin'/'gestern' nennen, wenn hilfreich; keine "
+            "Begrüßung; keine Emojis, kein Markdown, keine Aufzählungszeichen; "
+            "höchstens vier Sätze. Antworte nur mit dem Ansagetext.\n\n"
+            "Meldungen:\n{items}"
+        ),
+        "reminder_sender": "Erinnerung",
         "seen": "Gesehen",
         "acked": "{who} hat den Notfall quittiert.",
         "acked_alexa": "Notfall per Alexa quittiert.",
@@ -229,6 +252,20 @@ TEXTS = {
             "the announcement text only.\n\nNotifications:\n{items}"
         ),
         "item_repeat": " [occurred {n} times, first at {first}]",
+        "replay_none": "There are no notifications.",
+        "replay_fallback_one": "The last notification: ",
+        "replay_fallback": "The last {n} notifications: ",
+        "replay_prompt": (
+            "You receive the latest smart home notifications (format: date time "
+            "title: text), oldest first. Someone asked what is new. Summarize "
+            "them into ONE short, natural sounding announcement in English that "
+            "a voice assistant reads out. Rules: newest first; merge identical "
+            "or similar items instead of repeating them; mention the rough time "
+            "or 'earlier'/'yesterday' when helpful; no greeting; no emojis, no "
+            "markdown, no bullet points; at most four sentences. Reply with the "
+            "announcement text only.\n\nNotifications:\n{items}"
+        ),
+        "reminder_sender": "Reminder",
         "seen": "Seen",
         "acked": "{who} acknowledged the emergency.",
         "acked_alexa": "Emergency acknowledged via Alexa.",
@@ -417,6 +454,10 @@ class PresenceNotifyManager:
         # reminder id -> {"tag", "title", "message", "data", "speakers", ...}
         self._reminders: dict[str, dict[str, Any]] = {}
         self._reminder_unsubs: dict[str, Callable[[], None]] = {}
+        self.archive = Archive(
+            hass, lambda: int(self.options.get(CONF_ARCHIVE_MAX, DEFAULT_ARCHIVE_MAX))
+        )
+        self.senders = SenderTracker(hass)
 
     # ------------------------------------------------------------------ config
 
@@ -462,6 +503,8 @@ class PresenceNotifyManager:
         for rid, rem in self._reminders.items():
             if rem.get("due"):
                 self._schedule_reminder(rid, float(rem["due"]))
+        await self.archive.async_load()
+        self._unsubs.extend(self.senders.async_start())
         self._unsubs.append(
             self.hass.bus.async_listen(
                 "mobile_app_notification_action", self._handle_reminder_action
@@ -635,6 +678,9 @@ class PresenceNotifyManager:
         announcement: str | None = None,
         reminder: bool = False,
         remind_every: float | None = None,
+        click_url: str | None = None,
+        context: Context | None = None,
+        sender: dict[str, str] | None = None,
     ) -> None:
         """Main entry point used by the presence_notify.send service.
 
@@ -656,7 +702,16 @@ class PresenceNotifyManager:
         later"; later sends it again after ``remind_every`` minutes (push and
         announcement), or stores it when nobody is home by then. Done (by
         anyone) or presence_notify.clear with the tag ends it.
+
+        ``click_url`` opens a dashboard (or any link) when the push is tapped.
+        Every call is written to the archive with its sender (the automation
+        or script behind ``context``) and what happened to it.
         """
+        click_url = (click_url or "").strip()
+        if click_url:
+            data = dict(data or {})
+            data.setdefault("url", click_url)  # iOS
+            data.setdefault("clickAction", click_url)  # Android
         rem_entry: dict[str, Any] | None = None
         if reminder:
             priority = PRIORITY_NORMAL
@@ -677,11 +732,20 @@ class PresenceNotifyManager:
         data = _with_actions(dict(data or {}), actions)
         tag = (tag or str(data.get("tag") or "")).strip() or None
         announcement = (announcement or "").strip() or None
+        aid = self.archive.async_add(
+            KIND_SEND,
+            title,
+            message,
+            sender or self.senders.resolve(context),
+            priority=priority,
+            tag=tag,
+            reminder=True if reminder else None,
+        )
 
         if priority == PRIORITY_EMERGENCY:
             if tag:
                 data["tag"] = tag
-            await self._async_emergency(title, message, data, speakers, tag, announcement)
+            await self._async_emergency(title, message, data, speakers, tag, announcement, aid)
             return
 
         if (remove_after or reminder) and not tag:
@@ -692,6 +756,7 @@ class PresenceNotifyManager:
         home = self.someone_home()
         if not home and priority == PRIORITY_LOW:
             _LOGGER.debug("Nobody home, low priority notification dropped: %s", title)
+            self.archive.async_result(aid, dropped="nobody_home")
             return
         # Normal, nobody home: pushed only if push_to asks for the absent
         # (or all) explicitly; otherwise stored (or dropped with store=False).
@@ -702,6 +767,7 @@ class PresenceNotifyManager:
         )
         if priority == PRIORITY_NORMAL and not home and not store and not away_push:
             _LOGGER.debug("Nobody home, notification not stored: %s", title)
+            self.archive.async_result(aid, dropped="not_stored")
             return
         if remove_after:
             await self._async_set_expiry(tag, float(remove_after))  # type: ignore[arg-type]
@@ -711,45 +777,56 @@ class PresenceNotifyManager:
         targets = self._push_targets(priority, push_to, recipients)
 
         if priority == PRIORITY_LOW:
+            pushed = []
             if targets:
-                await self._push(
+                pushed = await self._push(
                     title, message, _merge_push(LOW_PRIORITY_DATA, data), persons=targets, raw=True
                 )
+            self.archive.async_result(aid, pushed=pushed)
             return
 
+        async def _nothing() -> list[str]:
+            return []
+
         if priority == PRIORITY_URGENT:
-            jobs = []
-            if targets:
-                jobs.append(
-                    self._push(title, message, _with_priority(data), persons=targets, raw=True)
+            quiet = home and not ignore_quiet_hours and self.in_quiet_hours()
+            pushed, announced = await asyncio.gather(
+                self._push(title, message, _with_priority(data), persons=targets, raw=True)
+                if targets
+                else _nothing(),
+                self._announce_to(
+                    self.speakers_in_earshot(speakers),
+                    self._ssml(title, message, announcement),
+                    ignore_quiet_hours,
                 )
-            if home:
-                jobs.append(
-                    self._announce_to(
-                        self.speakers_in_earshot(speakers),
-                        self._ssml(title, message, announcement),
-                        ignore_quiet_hours,
-                    )
-                )
-            await asyncio.gather(*jobs)
+                if home
+                else _nothing(),
+            )
+            self.archive.async_result(
+                aid, pushed=pushed, announced=announced, quiet_hours=quiet or None
+            )
             return
 
         if not home:
+            pushed = []
             if away_push and targets:
-                await self._push(title, message, data, persons=targets)
+                pushed = await self._push(title, message, data, persons=targets)
+            self.archive.async_result(aid, pushed=pushed, stored=bool(store) or None)
             if store:
-                await self.async_store(title, message, data, tag)
+                await self.async_store(title, message, data, tag, aid)
             return
-        jobs = [
+        quiet = not ignore_quiet_hours and self.in_quiet_hours()
+        announced, pushed = await asyncio.gather(
             self._announce_to(
                 self.speakers_in_earshot(speakers),
                 announcement or f"{title}: {message}",
                 ignore_quiet_hours,
-            )
-        ]
-        if targets:
-            jobs.append(self._push(title, message, data, persons=targets))
-        await asyncio.gather(*jobs)
+            ),
+            self._push(title, message, data, persons=targets) if targets else _nothing(),
+        )
+        self.archive.async_result(
+            aid, pushed=pushed, announced=announced, quiet_hours=quiet or None
+        )
 
     def _push_targets(
         self, priority: str, push_to: str | None, recipients: list[str] | None
@@ -822,6 +899,7 @@ class PresenceNotifyManager:
         if removed:
             self.pending = [i for i in self.pending if i.get("tag") != tag]
             self._delete_snapshots(removed)
+            self._archive_items(removed, cleared=dt_util.utcnow().isoformat())
             if not self.pending:
                 self._stop_waiting()
             await self._async_save()
@@ -912,6 +990,7 @@ class PresenceNotifyManager:
             push_to=rem.get("push_to"),
             recipients=rem.get("recipients"),
             announcement=announcement,
+            sender={"name": self.texts["reminder_sender"], "entity_id": ""},
         )
 
     async def _async_set_expiry(self, tag: str, minutes: float) -> None:
@@ -944,7 +1023,12 @@ class PresenceNotifyManager:
             )
 
     async def async_store(
-        self, title: str, message: str, data: dict[str, Any], tag: str | None = None
+        self,
+        title: str,
+        message: str,
+        data: dict[str, Any],
+        tag: str | None = None,
+        archive_id: str | None = None,
     ) -> None:
         """Store a message.
 
@@ -976,6 +1060,8 @@ class PresenceNotifyManager:
         self._delete_snapshots(replaced)
 
         if merged is not None:
+            if archive_id:
+                merged["archive_ids"] = list(merged.get("archive_ids") or []) + [archive_id]
             merged["count"] = int(merged.get("count", 1)) + 1
             merged["time"] = now_str
             merged["ts"] = now.timestamp()
@@ -997,12 +1083,22 @@ class PresenceNotifyManager:
             }
             if tag:
                 new_item["tag"] = tag
+            if archive_id:
+                new_item["archive_ids"] = [archive_id]
             remaining.append(new_item)
         max_pending = int(self.options.get(CONF_MAX_PENDING, DEFAULT_MAX_PENDING))
         dropped = remaining[:-max_pending]
         self.pending = remaining[-max_pending:]
         self._delete_snapshots(dropped)
+        self._archive_items(dropped, dropped="store_full")
+        self._archive_items(replaced, replaced=True)
         await self._async_save()
+
+    def _archive_items(self, items: list[dict[str, Any]], **result: Any) -> None:
+        """Note a result on the archive entries of stored messages."""
+        for item in items:
+            for aid in item.get("archive_ids") or []:
+                self.archive.async_result(aid, **result)
 
     # --------------------------------------------------------------- snapshots
 
@@ -1070,6 +1166,7 @@ class PresenceNotifyManager:
             self.hass.async_add_executor_job(_remove)
 
     async def async_clear(self) -> None:
+        self._archive_items(self.pending, cleared=dt_util.utcnow().isoformat())
         self._delete_snapshots(self.pending)
         self.pending = []
         self._stop_waiting()
@@ -1185,6 +1282,10 @@ class PresenceNotifyManager:
     async def _compose(self, items: list[dict[str, Any]]) -> tuple[str, str, dict[str, Any]]:
         """Title, text and push data for a set of stored messages."""
         t = self.texts
+        if len(items) == 1 and self._ai_single:
+            # AI text for a single message too; keeps its image and buttons
+            item = items[0]
+            return f"🏠 {t['welcome']}", await self._briefing(items), item.get("data") or {}
         if len(items) == 1:
             item = items[0]
             message = item["message"]
@@ -1257,12 +1358,25 @@ class PresenceNotifyManager:
 
             self._delete_snapshots(items, delay=SNAPSHOT_KEEP_SECONDS)
             self.last_delivery = dt_util.utcnow()
+            self._archive_items(
+                items,
+                delivered=self.last_delivery.isoformat(),
+                delivered_with=len(items),
+                briefing_speakers=speakers,
+            )
             await self._async_save()
             self.hass.bus.async_fire(
                 EVENT_DELIVERED, {"count": len(items), "speakers": speakers}
             )
 
     # ---------------------------------------------------------------- briefing
+
+    @property
+    def _ai_single(self) -> bool:
+        """AI briefing also for one message: needs an AI task, on by default."""
+        return bool(self.options.get(CONF_AI_TASK)) and bool(
+            self.options.get(CONF_AI_SINGLE, True)
+        )
 
     def _fallback_text(self, items: list[dict[str, Any]]) -> str:
         t = self.texts
@@ -1286,7 +1400,10 @@ class PresenceNotifyManager:
                 line += t["item_repeat"].format(n=item["count"], first=item.get("first", ""))
             lines.append(line)
         instructions = t["prompt"].format(items="\n".join(lines))
+        return await self._ai_text(ai_entity, instructions) or self._fallback_text(items)
 
+    async def _ai_text(self, ai_entity: str, instructions: str) -> str | None:
+        """Text from the AI task (two attempts), None if it fails."""
         for attempt in range(1, AI_ATTEMPTS + 1):
             try:
                 async with asyncio.timeout(AI_TIMEOUT):
@@ -1308,7 +1425,62 @@ class PresenceNotifyManager:
                 _LOGGER.warning("AI briefing attempt %s failed: %s", attempt, err)
             if attempt < AI_ATTEMPTS:
                 await asyncio.sleep(2)
-        return self._fallback_text(items)
+        return None
+
+    # ---------------------------------------------------------------- replay
+
+    @property
+    def replay_count(self) -> int:
+        return int(self.options.get(CONF_REPLAY_COUNT, DEFAULT_REPLAY_COUNT))
+
+    async def async_replay(
+        self,
+        count: int | None = None,
+        speakers: list[str] | None = None,
+        announce: bool = True,
+    ) -> dict[str, Any]:
+        """Briefing on demand: the last notifications again ("what's new?").
+
+        Takes the newest ``count`` sent notifications from the archive (also
+        those already delivered), summarized by the AI task if one is set,
+        otherwise read out as a list. Announced on exactly ``speakers`` if
+        given (e.g. the Echo that was asked), otherwise on the speakers in
+        earshot – also during quiet hours, because someone asked for it.
+        Returns the text, e.g. for an Assist answer.
+        """
+        t = self.texts
+        count = int(count or self.replay_count)
+        entries = self.archive.latest(count, (KIND_SEND,))
+        if not entries:
+            text = t["replay_none"]
+        else:
+            items = []
+            for entry in entries:
+                ts = dt_util.parse_datetime(entry.get("time") or "")
+                when = dt_util.as_local(ts).strftime("%d.%m. %H:%M") if ts else ""
+                items.append({"time": when, "title": entry["title"], "message": entry["message"]})
+            text = None
+            if ai_entity := self.options.get(CONF_AI_TASK):
+                lines = [f"- {i['time']} {i['title']}: {i['message']}" for i in items]
+                text = await self._ai_text(
+                    ai_entity, t["replay_prompt"].format(items="\n".join(lines))
+                )
+            if not text:
+                head = (
+                    t["replay_fallback_one"]
+                    if len(items) == 1
+                    else t["replay_fallback"].format(n=len(items))
+                )
+                # newest first, as you would tell it
+                text = head + ". ".join(
+                    f"{i['title']}: {i['message']}" for i in reversed(items)
+                ) + "."
+        targets: list[str] = []
+        if announce:
+            # given speakers (e.g. the Echo that was asked) are used as they are
+            chosen = list(dict.fromkeys(speakers)) if speakers else self.speakers_in_earshot()
+            targets = await self._announce_to(chosen, text, True)
+        return {"text": text, "count": len(entries), "speakers": targets}
 
 
     # -------------------------------------------------------------- emergency
@@ -1425,6 +1597,7 @@ class PresenceNotifyManager:
         speakers: list[str] | None,
         tag: str | None,
         announcement: str | None = None,
+        archive_id: str | None = None,
     ) -> None:
         """Push right away; announcement and repetitions in the background."""
         t = self.texts
@@ -1497,7 +1670,11 @@ class PresenceNotifyManager:
             changed = await self._raise_volume(targets)
             text = self._ssml(title, message, announcement)
             if not emergency["done"].is_set():
-                await self._announce_to(targets, text, True)
+                announced = await self._announce_to(targets, text, True)
+                emergency["announced"] = list(
+                    dict.fromkeys(emergency.get("announced", []) + announced)
+                )
+                emergency["rounds"] = emergency.get("rounds", 0) + 1
             if changed:
                 await asyncio.sleep(_announce_seconds(text["plain"]))
                 await self._restore_volume(changed)
@@ -1534,6 +1711,15 @@ class PresenceNotifyManager:
                 self._linger(alexa_unsub, emergency.get("asked_at"))
                 self._emergencies.pop(eid, None)
                 async_dispatcher_send(self.hass, SIGNAL_UPDATE)
+                self.archive.async_result(
+                    archive_id,
+                    announced=emergency.get("announced") or [],
+                    rounds=emergency.get("rounds", 0),
+                    acknowledged_by=(emergency["by"] or "?") if emergency["acked"] else None,
+                    cleared=dt_util.utcnow().isoformat()
+                    if emergency["done"].is_set() and not emergency["acked"]
+                    else None,
+                )
             if emergency["acked"]:
                 await self._after_ack(title, tag, emergency["by"] or "")
                 if emergency["by"] == "Alexa" and emergency.get("alexa_speaker"):
@@ -1541,7 +1727,8 @@ class PresenceNotifyManager:
 
         # the push goes out before the service call returns; announcement,
         # volume and repetitions run in the background
-        await self._push(title, message, push_data, persons=self.persons, raw=True)
+        pushed = await self._push(title, message, push_data, persons=self.persons, raw=True)
+        self.archive.async_result(archive_id, pushed=pushed)
         emergency["task"] = self.entry.async_create_background_task(
             self.hass, _repeat(), f"{DOMAIN} emergency {eid}"
         )
@@ -1668,6 +1855,7 @@ class PresenceNotifyManager:
         answer_type: str = ANSWER_YES_NO,
         options: list[str] | None = None,
         text_answer: str | None = None,
+        context: Context | None = None,
     ) -> dict[str, Any]:
         """Ask by push (and Alexa if enabled). First answer wins.
 
@@ -1694,6 +1882,14 @@ class PresenceNotifyManager:
             asked = self.persons[:1]
             can_forward = len(self.persons) > 1
         others = [p for p in self.persons if p not in asked]
+        aid = self.archive.async_add(
+            KIND_ASK,
+            title,
+            question,
+            self.senders.resolve(context),
+            answer_type=kind_of,
+            options=opts,
+        )
 
         def _option_buttons(with_forward: bool) -> bool:
             # Android shows at most three buttons
@@ -1950,6 +2146,16 @@ class PresenceNotifyManager:
                     person, title, info, _with_priority({"tag": f"{tag}_info"})
                 )
 
+        self.archive.async_result(
+            aid,
+            asked=[self._person_name(p[CONF_PERSON]) for p in asked],
+            forwarded_to=[self._person_name(p[CONF_PERSON]) for p in forwarded_to],
+            alexa_speaker=alexa_speaker,
+            answer=result,
+            value=value,
+            by=by or None,
+            via=("alexa" if by == "Alexa" else "push") if result != "timeout" else None,
+        )
         return {"answer": result, "value": value, "by": by}
 
     async def _notify_person(
@@ -1975,12 +2181,14 @@ class PresenceNotifyManager:
         data: dict[str, Any],
         persons: list[dict[str, str]] | None = None,
         raw: bool = False,
-    ) -> None:
+    ) -> list[str]:
         """Push to the persons at home (or the given persons).
 
         ``raw`` sends the data as given (priority already applied), otherwise
-        the general "high priority" setting decides.
+        the general "high priority" setting decides. Returns the names of the
+        persons the push went to.
         """
+        sent: list[str] = []
         extras = data if isinstance(data, dict) else {}
         if raw or not self.options.get(CONF_HIGH_PRIORITY, True):
             payload_data = extras
@@ -1999,22 +2207,25 @@ class PresenceNotifyManager:
                     {"title": title, "message": message, "data": payload_data},
                     blocking=True,
                 )
+                sent.append(self._person_name(person[CONF_PERSON]))
             except Exception as err:  # noqa: BLE001
                 _LOGGER.error("Push via %s failed: %s", service, err)
+        return sent
 
     async def _announce_to(
         self, speakers: list[str], text: str | dict[str, str], ignore_quiet_hours: bool
-    ) -> None:
-        """Announce on the speakers.
+    ) -> list[str]:
+        """Announce on the speakers; returns the speakers that were reached.
 
         ``text`` is plain text or {"plain": ..., "ssml": ...}; Alexa speakers
         get the SSML version, other speakers the plain one.
         """
+        done: list[str] = []
         if not speakers:
-            return
+            return done
         if not ignore_quiet_hours and self.in_quiet_hours():
             _LOGGER.debug("Quiet hours, announcement skipped")
-            return
+            return done
         if isinstance(text, dict):
             plain, alexa_text, alexa_data = text["plain"], text["ssml"], {
                 "type": "announce",
@@ -2045,6 +2256,7 @@ class PresenceNotifyManager:
                     },
                     blocking=True,
                 )
+                done.extend(alexa)
             except Exception as err:  # noqa: BLE001
                 _LOGGER.error("Alexa announcement failed: %s", err)
 
@@ -2054,7 +2266,7 @@ class PresenceNotifyManager:
                 _LOGGER.warning(
                     "No TTS entity configured, cannot announce on %s", other
                 )
-                return
+                return done
             try:
                 await self.hass.services.async_call(
                     "tts",
@@ -2066,5 +2278,7 @@ class PresenceNotifyManager:
                     },
                     blocking=True,
                 )
+                done.extend(other)
             except Exception as err:  # noqa: BLE001
                 _LOGGER.error("TTS announcement failed: %s", err)
+        return done

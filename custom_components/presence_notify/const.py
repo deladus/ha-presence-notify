@@ -46,6 +46,19 @@ DEFAULT_IMAGE_MERGE_SECONDS = 30
 CONF_HOME_STATES = "home_states"
 HOME_ENTITY_DOMAINS = ["input_select", "select", "input_boolean", "binary_sensor", "sensor", "alarm_control_panel", "group"]
 
+# Archive and briefing on demand (0.7.0)
+ARCHIVE_STORAGE_KEY = f"{DOMAIN}.archive"
+ARCHIVE_MAX_DAYS = 30
+CONF_ARCHIVE_MAX = "archive_max"
+ARCHIVE_SIZES = ["50", "100", "200"]
+DEFAULT_ARCHIVE_MAX = 100
+CONF_REPLAY_COUNT = "replay_count"
+REPLAY_COUNTS = ["3", "4", "5"]
+DEFAULT_REPLAY_COUNT = 3
+ARCHIVE_SENSOR_ENTRIES = 10
+# AI briefing also for a single missed notification (only with an AI task)
+CONF_AI_SINGLE = "ai_single_message"
+
 DEFAULT_QUIET_START = "22:30:00"
 DEFAULT_QUIET_END = "08:00:00"
 DEFAULT_MAX_PENDING = 20
@@ -63,6 +76,19 @@ SERVICE_DELIVER = "deliver_pending"
 SERVICE_CLEAR = "clear_pending"
 SERVICE_ASK = "ask"
 SERVICE_REMOVE = "clear"
+SERVICE_REPLAY = "replay"
+SERVICE_GET_ARCHIVE = "get_archive"
+SERVICE_CLEAR_ARCHIVE = "clear_archive"
+ATTR_COUNT = "count"
+ATTR_ANNOUNCE = "announce"
+ATTR_SENDER = "sender"
+ATTR_SINCE = "since"
+ATTR_UNTIL = "until"
+ATTR_LIMIT = "limit"
+ATTR_KIND = "kind"
+ATTR_CLICK_URL = "click_url"
+KIND_SEND = "send"
+KIND_ASK = "ask"
 ATTR_QUESTION = "question"
 ATTR_TIMEOUT = "timeout"
 ATTR_TEXT_YES = "text_yes"

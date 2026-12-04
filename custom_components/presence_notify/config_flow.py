@@ -16,7 +16,14 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import selector
 
 from .const import (
+    ARCHIVE_SIZES,
+    CONF_AI_SINGLE,
     CONF_AI_TASK,
+    CONF_ARCHIVE_MAX,
+    CONF_REPLAY_COUNT,
+    DEFAULT_ARCHIVE_MAX,
+    DEFAULT_REPLAY_COUNT,
+    REPLAY_COUNTS,
     CONF_DOOR_WINDOW,
     CONF_EMERGENCY_INTERVAL,
     CONF_EMERGENCY_REPEATS,
@@ -103,6 +110,7 @@ def _general_schema(full: bool) -> vol.Schema:
                 vol.Required(CONF_MAX_PENDING, default=DEFAULT_MAX_PENDING): selector.NumberSelector(
                     selector.NumberSelectorConfig(min=1, max=100, mode=selector.NumberSelectorMode.BOX)
                 ),
+                vol.Required(CONF_AI_SINGLE, default=True): selector.BooleanSelector(),
                 vol.Required(CONF_PUSH_ON_ARRIVAL, default=True): selector.BooleanSelector(),
                 vol.Required(CONF_HIGH_PRIORITY, default=True): selector.BooleanSelector(),
                 vol.Required(CONF_IMAGES_SEPARATE, default=True): selector.BooleanSelector(),
@@ -114,6 +122,12 @@ def _general_schema(full: bool) -> vol.Schema:
                 ),
                 vol.Required(CONF_EMERGENCY_REPEATS, default=DEFAULT_EMERGENCY_REPEATS): selector.NumberSelector(
                     selector.NumberSelectorConfig(min=0, max=20, mode=selector.NumberSelectorMode.BOX)
+                ),
+                vol.Required(CONF_ARCHIVE_MAX, default=str(DEFAULT_ARCHIVE_MAX)): selector.SelectSelector(
+                    selector.SelectSelectorConfig(options=ARCHIVE_SIZES, mode=selector.SelectSelectorMode.DROPDOWN)
+                ),
+                vol.Required(CONF_REPLAY_COUNT, default=str(DEFAULT_REPLAY_COUNT)): selector.SelectSelector(
+                    selector.SelectSelectorConfig(options=REPLAY_COUNTS, mode=selector.SelectSelectorMode.DROPDOWN)
                 ),
             }
         )
@@ -396,7 +410,7 @@ class PresenceNotifyOptionsFlow(_PersonsMixin, OptionsFlow):
                 self._opts.pop(key, None)
             user_input[CONF_MAX_PENDING] = int(user_input[CONF_MAX_PENDING])
             user_input[CONF_IMAGE_MERGE_SECONDS] = int(user_input[CONF_IMAGE_MERGE_SECONDS])
-            for key in (CONF_EMERGENCY_INTERVAL, CONF_EMERGENCY_REPEATS):
+            for key in (CONF_EMERGENCY_INTERVAL, CONF_EMERGENCY_REPEATS, CONF_ARCHIVE_MAX, CONF_REPLAY_COUNT):
                 if key in user_input:
                     user_input[key] = int(user_input[key])
             self._opts.update(user_input)
@@ -404,7 +418,11 @@ class PresenceNotifyOptionsFlow(_PersonsMixin, OptionsFlow):
                 return await self.async_step_home_states()
             self._opts.pop(CONF_HOME_STATES, None)
             return await self._after_home_states()
-        schema = self.add_suggested_values_to_schema(_general_schema(True), self._opts)
+        current = dict(self._opts)
+        for key in (CONF_ARCHIVE_MAX, CONF_REPLAY_COUNT):
+            if key in current:
+                current[key] = str(current[key])
+        schema = self.add_suggested_values_to_schema(_general_schema(True), current)
         return self.async_show_form(
             step_id="general",
             data_schema=schema,

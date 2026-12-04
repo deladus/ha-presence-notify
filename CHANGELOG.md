@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.0b1 (beta)
+- **Archive:** every `presence_notify.send` and `presence_notify.ask` is kept with its sender and result, in its own file (not the recorder)
+  - Sender: the automation or script behind the call, found through its context – no extra field in your automations. From the UI: the person; re-sent reminders: "Reminder"
+  - Result: push to whom, announced on which speakers, quiet hours, stored, delivered later with the briefing, removed with `clear`, dropped (nobody home / not stored / store full); emergencies: acknowledged by whom and how many rounds; questions: asked, answer, value, by, via push or Alexa
+  - Size: 50, 100 (default) or 200 entries in the general settings, and nothing older than 30 days
+  - New sensor *Notification archive* (number of entries, latest 10 as attribute, not recorded), new actions `presence_notify.get_archive` (filter by sender, time, type; returns the entries) and `presence_notify.clear_archive`
+- **Briefing on demand:** new action `presence_notify.replay` reads out the latest notifications again ("What's new?"), also those already delivered. Number in the general settings (3, 4 or 5) or `count`; summarized by the AI task if set; also during quiet hours; `announce: false` only returns the text (e.g. for Assist). README: Alexa routine and Assist examples
+- **AI briefing for a single notification:** with an AI task, a single missed notification is now also announced as AI text with "Welcome home" (image and reminder buttons are kept). New setting "AI briefing also for a single notification" (on by default, only matters with an AI task). Without AI it stays "Missed: …"
+- `presence_notify.send`: new field `click_url` – dashboard path or link that opens when the push is tapped (sets `url` and `clickAction`)
+
 ## 0.6.0b2 (beta)
 - Fix `presence_notify.ask` with numbers via Alexa: with a unit ("twenty degrees") the Alexa skill sends today's date instead of the number, and the integration took the day as the answer (24 instead of 20). A date or duration is no longer read as a number; Alexa asks once more: "Please say just the number, without a unit"
 - Text questions: a date from the Alexa skill is passed on as readable text (e.g. 24.11.2026) instead of raw JSON

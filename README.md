@@ -19,7 +19,9 @@ One action, `presence_notify.send`, replaces your notification scripts:
 
 - **Someone is home:** push to every person who is home, and announce on the speakers of rooms where someone is detected. Rooms without sensors always get announcements. If nobody is detected anywhere, all speakers are used. No announcements during quiet hours.
 - **Nobody is home:** the notification is **stored** (it survives restarts). Identical notifications are merged and counted ("3 times, first at 09:10"). Up to 20 notifications are kept by default (adjustable from 1 to 100 in the general settings). Identical ones take a single slot, notifications with an image take one slot each, and when the store is full the oldest one is dropped.
-- **Coming home:** The service waits until motion is detected in a **return room** (e.g. living room or kitchen) rather than using a fixed delay. Then the briefing is announced there, **as one briefing**, even during quiet hours. With an AI task entity (e.g. Google Gemini), several notifications are summarized into a natural announcement. Without one, a short list is read out.
+- **Coming home:** The service waits until motion is detected in a **return room** (e.g. living room or kitchen) rather than using a fixed delay. Then the briefing is announced there, **as one briefing**, even during quiet hours. With an AI task entity (e.g. Google Gemini), the notifications are summarized into a natural announcement ("Welcome home") – also a single one, unless you switch that off. Without one, a short list is read out.
+- **Archive:** every notification and question is kept with its **sender** (the automation or script that sent it, found automatically) and **what happened** (push to whom, announced where, stored, delivered later, answer). 50/100/200 entries, at most 30 days.
+- **Briefing on demand:** `presence_notify.replay` reads out the latest 3–5 notifications again – "What's new?" – also those already delivered.
 - The push with the briefing goes out **immediately on arrival** (optional: wait for motion instead).
 - **Pet mode** (optional): motion only counts after an entry door was opened or unlocked, so pets or a robot vacuum don't trigger the briefing before you are in the room.
 - If everybody leaves again before reaching a return room, notifications stay stored.
@@ -61,11 +63,14 @@ You can try everything without touching your real setup:
 
 | Action | Purpose |
 |---|---|
-| `presence_notify.send` | `title`, `message`, optional `priority` (`emergency`/`urgent`/`normal`/`low`), `tag`, `store` (normal only), `remove_after` (minutes), `push_to` (`all`/`present`/`absent`), `recipients` (persons), `announcement` (own text for the speakers), `reminder` + `remind_every` (minutes), `data` (push extras such as `image`), `actions` (buttons, see below), `speakers` (limit to these), `ignore_quiet_hours` |
+| `presence_notify.send` | `title`, `message`, optional `priority` (`emergency`/`urgent`/`normal`/`low`), `tag`, `store` (normal only), `remove_after` (minutes), `push_to` (`all`/`present`/`absent`), `recipients` (persons), `announcement` (own text for the speakers), `reminder` + `remind_every` (minutes), `click_url` (open a dashboard when the push is tapped), `data` (push extras such as `image`), `actions` (buttons, see below), `speakers` (limit to these), `ignore_quiet_hours` |
 | `presence_notify.clear` | `tag`: remove a tagged notification from all phones and from the stored notifications; ends an emergency or reminder with this tag |
 | `presence_notify.deliver_pending` | Deliver stored notifications now as one briefing |
 | `presence_notify.clear_pending` | Delete stored notifications |
 | `presence_notify.ask` | Question by push (optionally also by Alexa): yes/no, a choice, a number or free text (`answer_type`, `options`, `text_answer`). Returns `answer` (`yes`/`no`/`answered`/`timeout`), `value` and `by`. See [Questions](#questions-presence_notifyask) |
+| `presence_notify.replay` | Briefing on demand: the latest notifications again (`count`, `speakers`, `announce`). Returns `text`. See [Briefing on demand](#briefing-on-demand-presence_notifyreplay) |
+| `presence_notify.get_archive` | Archived notifications and questions with sender and result (`sender`, `since`, `until`, `limit`, `kind`). See [Archive](#archive) |
+| `presence_notify.clear_archive` | Delete the archive |
 
 ```yaml
 action: presence_notify.send
@@ -208,6 +213,10 @@ data:
   tag: laundry
 ```
 
+### Open a dashboard when tapped: `click_url`
+
+`click_url: /lovelace/energy` opens that dashboard (or any link) when the push is tapped. It sets `url` (iOS) and `clickAction` (Android) in one go; values you put into `data` yourself take precedence.
+
 ## Questions: `presence_notify.ask`
 
 The question goes by push to everyone at home (nobody home: to the first person, with a button to pass it on) and, with Alexa questions enabled, to the speaker in the room with the most recent detection. The first answer wins; the other pushes are removed and the others are told who answered.
@@ -238,6 +247,55 @@ response_variable: reply
 # reply.value == "Projector" / "TV", reply.answer == "timeout" without answer
 ```
 
+## Archive
+
+Every `send` and `ask` is written to the archive (own file, not the recorder): time, title and text, priority, tag, the **sender** and the **result**.
+
+- **Sender:** the automation or script that called the action – found through the call's context, no extra field needed. Called from the UI: the person. Re-sent reminders: "Reminder".
+- **Result:** `pushed` (persons), `announced` (speakers), `quiet_hours`, `stored`, `delivered` (time, when it came with the briefing later), `cleared` (removed with `presence_notify.clear`), `dropped` (`nobody_home`, `not_stored`, `store_full`); emergencies also `acknowledged_by` and `rounds`; questions `asked`, `answer`, `value`, `by`, `via` (`push`/`alexa`).
+- **Size:** 50, 100 (default) or 200 entries (general settings), and nothing older than 30 days.
+- `sensor.domestic_intelligence_service_notification_archive`: number of entries, the latest 10 as attribute `entries` (not written to the recorder).
+
+```yaml
+action: presence_notify.get_archive
+data:
+  sender: washing machine   # name or entity id, part is enough
+  since: "2026-12-01 00:00:00"
+  limit: 20
+response_variable: archive
+# archive.entries: newest first
+```
+
+## Briefing on demand: `presence_notify.replay`
+
+Reads out the latest notifications again – also those already delivered, because whoever is home has an empty store. With an AI task they are summarized, otherwise read as a list (newest first). The number comes from the general settings (3, 4 or 5) or `count`. It plays during quiet hours too, because someone asked. The response contains `text`, `count` and `speakers`.
+
+**Alexa ("Alexa, what's new?"):** create a script, expose it to Alexa (e.g. via Home Assistant Cloud) and start it from an Alexa routine with that phrase. The Echo you spoke to is the one with `last_called` (Alexa Media Player):
+
+```yaml
+alias: What's new
+sequence:
+  - action: presence_notify.replay
+    data:
+      speakers: >
+        {{ integration_entities('alexa_media') | select('match', 'media_player')
+           | select('is_state_attr', 'last_called', true) | list }}
+```
+
+**Assist:** answer with the text instead of an announcement:
+
+```yaml
+triggers:
+  - trigger: conversation
+    command: ["what's new", "any news"]
+actions:
+  - action: presence_notify.replay
+    data:
+      announce: false
+    response_variable: news
+  - set_conversation_response: "{{ news.text }}"
+```
+
 ## Alexa questions (experts only)
 
 `presence_notify.ask` always works by push. With the switch **Alexa questions (experts only)** in the general settings, Alexa also asks in the room where someone is detected. This needs the [Alexa Actionable Notifications](https://github.com/keatontaylor/alexa-actions) skill and its script – see the **[guide](docs/alexa-rueckfragen.md)** (German/English).
@@ -247,6 +305,7 @@ response_variable: reply
 - Entity IDs follow your language (e.g. `sensor.heimischer_nachrichtendienst_…` in German)
 - `sensor.domestic_intelligence_service_stored_notifications`: number of stored notifications (attribute `items`)
 - `sensor.domestic_intelligence_service_last_delivery`
+- `sensor.domestic_intelligence_service_notification_archive`: archive entries (attribute `entries`: latest 10)
 - `binary_sensor.domestic_intelligence_service_waiting_for_return`
 - Buttons: *Deliver now*, *Clear stored notifications*, *Acknowledge emergency*
 - Event `presence_notify_delivered` (`count`, `speakers`) after each delivery
@@ -276,6 +335,14 @@ Der Heimische Nachrichtendienst schickt Benachrichtigungen an alle, die zu Hause
 **Fragen (`presence_notify.ask`):** Ja/Nein (Standard), Auswahl (`answer_type: choice` mit `options`, im Push als Knöpfe, bei mehr als drei als Texteingabe), Zahl oder freier Text (Texteingabe im Push). Alexa fragt auf Wunsch im Raum mit der jüngsten Erkennung und ordnet die gesprochene Antwort zu. Passt eine Antwort nicht, wird mit Hinweis nachgefragt. Bei Zahl-Fragen per Alexa nur die Zahl sagen: Mit Einheit („zwanzig Grad“) schickt der Alexa-Skill ein Datum statt der Zahl – die Integration fragt dann einmal nach. Rückgabe: `answer` (`yes`/`no`/`answered`/`timeout`), `value` (die Antwort) und `by`. `text_answer` legt fest, was Alexa danach sagt (`{value}` = Antwort).
 
 **Automatisch entfernen:** Mit `tag` senden, später `presence_notify.clear` mit derselben Kennung – der Push verschwindet von allen Handys und die Meldung aus dem Speicher (z. B. „Balkontür offen“ → Tür zu).
+
+**KI-Briefing:** Mit KI-Aufgabe wird auch eine einzelne verpasste Nachricht als KI-Text mit „Willkommen zu Hause“ angesagt (Bild und Erinnerungs-Knöpfe bleiben); abschaltbar unter „KI-Briefing auch bei einer einzelnen Nachricht“. Ohne KI bleibt es bei „Verpasst: …“.
+
+**Beim Antippen öffnen:** `click_url: /lovelace/energie` öffnet beim Antippen des Pushs dieses Dashboard (setzt `url` für iOS und `clickAction` für Android).
+
+**Archiv:** Jede Nachricht und jede Frage landet mit **Absender** (die Automation bzw. das Skript, automatisch über den Kontext ermittelt) und **Ergebnis** (Push an wen, Ansage wo, Ruhezeit, gespeichert, später im Briefing zugestellt, entfernt, verworfen; bei Fragen Antwort, von wem, per Push/Alexa) im Archiv – 50, 100 oder 200 Einträge, höchstens 30 Tage. Abruf mit `presence_notify.get_archive` (Filter `sender`, `since`, `until`, `limit`, `kind`), die letzten 10 stehen im Sensor „Nachrichten-Archiv“. Leeren mit `presence_notify.clear_archive`.
+
+**Briefing auf Zuruf:** `presence_notify.replay` liest die letzten 3, 4 oder 5 Nachrichten erneut vor (Einstellung oder `count`) – auch bereits zugestellte, mit KI zusammengefasst, auch in der Ruhezeit. Für „Alexa, was gibt's Neues?“ ein Skript mit `presence_notify.replay` an Alexa freigeben und per Routine starten; der angesprochene Echo ist der mit `last_called` (Beispiel oben). Für Assist `announce: false` und den zurückgegebenen `text` als Antwort nutzen.
 
 ## License
 

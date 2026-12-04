@@ -112,7 +112,10 @@
           "emergency_repeat_minutes": "Emergency: repeat every",
           "emergency_repeat_max": "Emergency: maximum repetitions",
           "ask_alexa": "Alexa questions (experts only)",
-          "pet_mode": "Pet mode (entry door first)"
+          "pet_mode": "Pet mode (entry door first)",
+          "ai_single_message": "AI briefing also for a single notification",
+          "archive_max": "Archive: maximum notifications",
+          "replay_count": "Briefing on demand: number of notifications"
         },
         "data_description": {
           "push_on_arrival": "Without this, the push waits for motion in a return room, together with the announcement.",
@@ -123,7 +126,10 @@
           "max_pending": "Notifications are only stored while nobody is home. Allowed: 1–100, default 20. Identical notifications take one slot and are counted (\"3 times\"). Notifications with an image take one slot each. When the store is full, the oldest notification is dropped.",
           "high_priority_push": "Applies to normal notifications. Emergency, urgent and low notifications always use their own priority.",
           "emergency_repeat_minutes": "Emergency notifications are repeated (push and announcement) until someone acknowledges them.",
-          "emergency_repeat_max": "How often an emergency is repeated after the first alert (0 = no repetition). It ends earlier when someone presses \"Seen\" in the push, answers yes to the Alexa question, presses the \"Acknowledge emergency\" button or the notification is removed with presence_notify.clear."
+          "emergency_repeat_max": "How often an emergency is repeated after the first alert (0 = no repetition). It ends earlier when someone presses \"Seen\" in the push, answers yes to the Alexa question, presses the \"Acknowledge emergency\" button or the notification is removed with presence_notify.clear.",
+          "ai_single_message": "Only with an AI task. On: even a single missed notification is announced as an AI text with the title \"Welcome home\" (image and reminder buttons stay). Off: a single notification keeps its own text (\"Missed: …\"). Several notifications are always summarized by the AI.",
+          "archive_max": "Every notification and question is kept in the archive with its sender (automation or script) and what happened to it. Entries older than 30 days are removed as well, whichever comes first.",
+          "replay_count": "How many of the latest notifications presence_notify.replay reads out (\"What's new?\"), also ones already delivered."
         }
       },
       "persons": {
@@ -215,6 +221,9 @@
       },
       "last_delivery": {
         "name": "Last delivery"
+      },
+      "archive": {
+        "name": "Notification archive"
       }
     },
     "binary_sensor": {
@@ -306,6 +315,10 @@
         "actions": {
           "name": "Action buttons",
           "description": "Buttons in the push. Without a link, pressing a button fires the event mobile_app_notification_action with the ID (generated from the title if empty, e.g. PN_OPEN_GARAGE). With a link, the button opens it."
+        },
+        "click_url": {
+          "name": "Open when tapped",
+          "description": "Dashboard path or link that opens when the push is tapped, e.g. /lovelace/energy. Sets url (iOS) and clickAction (Android); values in Data take precedence."
         }
       }
     },
@@ -374,6 +387,54 @@
           "description": "For Choice, Number and Text: what Alexa says after answering her question. {value} is replaced by the answer. Default: 'All right: {value}.'"
         }
       }
+    },
+    "replay": {
+      "name": "Briefing on demand",
+      "description": "Reads out the latest notifications again (\"What's new?\") – also those already delivered. Summarized by the AI task if one is set, otherwise as a list. Plays also during quiet hours, because someone asked. Returns the text (e.g. for an Assist answer).",
+      "fields": {
+        "count": {
+          "name": "Number",
+          "description": "How many of the latest notifications (default: setting \"Briefing on demand\", 3–5)."
+        },
+        "speakers": {
+          "name": "Speakers",
+          "description": "Announce on these speakers (default: speakers in earshot), e.g. the Echo that was last spoken to."
+        },
+        "announce": {
+          "name": "Announce",
+          "description": "Off: only return the text, e.g. for an Assist answer."
+        }
+      }
+    },
+    "get_archive": {
+      "name": "Get archive",
+      "description": "Returns archived notifications and questions, newest first, with sender and result (push to whom, announced where, stored, delivered later, answer).",
+      "fields": {
+        "sender": {
+          "name": "Sender",
+          "description": "Only entries of this automation or script (name or entity ID, part is enough)."
+        },
+        "since": {
+          "name": "Since",
+          "description": "Only entries from this time on."
+        },
+        "until": {
+          "name": "Until",
+          "description": "Only entries up to this time."
+        },
+        "limit": {
+          "name": "Maximum",
+          "description": "At most this many entries."
+        },
+        "kind": {
+          "name": "Type",
+          "description": "Only notifications (send) or only questions (ask)."
+        }
+      }
+    },
+    "clear_archive": {
+      "name": "Clear archive",
+      "description": "Deletes all archive entries."
     }
   },
   "selector": {
@@ -398,6 +459,12 @@
         "choice": "Choice",
         "number": "Number",
         "text": "Text"
+      }
+    },
+    "archive_kind": {
+      "options": {
+        "send": "Notifications",
+        "ask": "Questions"
       }
     }
   },

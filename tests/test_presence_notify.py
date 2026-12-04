@@ -191,7 +191,7 @@ async def test_leaving_again_keeps_messages(hass: HomeAssistant) -> None:
 
 async def test_single_message_and_ai_fallback(hass: HomeAssistant) -> None:
     calls = _register_services(hass, ai_text="")
-    entry = await _setup(hass, home=False)
+    entry = await _setup(hass, home=False, ai_single_message=False)
     await hass.services.async_call(DOMAIN, "send", {"title": "Post", "message": "da"}, blocking=True)
     await hass.services.async_call(DOMAIN, "send", {"title": "Post", "message": "da"}, blocking=True)
     hass.states.async_set("person.christos", "home")
@@ -1519,3 +1519,185 @@ async def test_ask_text_alexa_date_readable(hass: HomeAssistant, monkeypatch) ->
         "event_response": '{"day": "5", "month": "12", "year": "2026", "hour": "18", "minute": "30"}'})
     result = await task
     assert result["value"] == "05.12.2026 18:30"
+
+
+# ------------------------------------------------------------------ 0.7.0
+
+
+async def test_single_message_ai_briefing(hass: HomeAssistant) -> None:
+    """With an AI task a single missed message gets the AI text and 'Welcome'."""
+    calls = _register_services(hass, ai_text="Die Wäsche ist fertig.")
+    entry = await _setup(hass, home=False)
+    await hass.services.async_call(
+        DOMAIN, "send",
+        {"title": "Waschmaschine", "message": "fertig", "reminder": True, "tag": "wm"},
+        blocking=True,
+    )
+    hass.states.async_set("person.dennis", "home")  # push goes out on arrival
+    await hass.async_block_till_done()
+    assert len(calls["ai"]) == 1
+    push = calls["push"][0].data
+    assert push["title"] == "🏠 Welcome home"
+    assert push["message"] == "Die Wäsche ist fertig."
+    # reminder buttons are kept
+    titles = [a["action"] for a in push["data"]["actions"]]
+    assert any(a.startswith("PN_REMDONE_") for a in titles)
+
+
+async def test_single_message_without_ai_keeps_missed(hass: HomeAssistant) -> None:
+    calls = _register_services(hass)
+    entry = await _setup(hass, home=False, ai_task_entity=None)
+    await hass.services.async_call(DOMAIN, "send", {"title": "Post", "message": "da"}, blocking=True)
+    hass.states.async_set("person.dennis", "home")
+    await hass.async_block_till_done()
+    assert calls["ai"] == []
+    assert calls["push"][0].data["title"] == "🏠 Missed: Post"
+
+
+async def test_click_url_sets_both_keys(hass: HomeAssistant) -> None:
+    calls = _register_services(hass)
+    await _setup(hass, home=True)
+    await hass.services.async_call(
+        DOMAIN, "send",
+        {"title": "T", "message": "M", "click_url": "/lovelace/energy",
+         "data": {"clickAction": "/own"}},
+        blocking=True,
+    )
+    data = calls["push"][0].data["data"]
+    assert data["url"] == "/lovelace/energy"
+    assert data["clickAction"] == "/own"  # caller data wins
+
+
+async def test_archive_records_sender_and_result(hass: HomeAssistant) -> None:
+    from homeassistant.core import Context
+
+    calls = _register_services(hass)
+    entry = await _setup(hass, home=False)
+    manager = entry.runtime_data
+    ctx = Context()
+    hass.bus.async_fire(
+        "automation_triggered",
+        {"name": "GV Waschmaschine: Zyklus", "entity_id": "automation.gv_wm"},
+        context=ctx,
+    )
+    await hass.async_block_till_done()
+    await hass.services.async_call(
+        DOMAIN, "send", {"title": "Waschmaschine", "message": "fertig"},
+        blocking=True, context=ctx,
+    )
+    entry_ = manager.archive.entries[-1]
+    assert entry_["sender"]["entity_id"] == "automation.gv_wm"
+    assert entry_["result"]["stored"] is True
+
+    # delivered later in the briefing
+    await manager.async_deliver(["media_player.studio"])
+    assert "delivered" in manager.archive.entries[-1]["result"]
+
+    # someone home: push + announcement recorded
+    hass.states.async_set("person.dennis", "home")
+    await hass.async_block_till_done()
+    await hass.services.async_call(
+        DOMAIN, "send", {"title": "T", "message": "M", "ignore_quiet_hours": True},
+        blocking=True,
+    )
+    result = manager.archive.entries[-1]["result"]
+    assert result["pushed"] == ["dennis"] or result["pushed"] == ["Dennis"]
+    assert result["announced"]
+
+    # get_archive filters by sender
+    resp = await hass.services.async_call(
+        DOMAIN, "get_archive", {"sender": "waschmaschine"}, blocking=True, return_response=True
+    )
+    assert resp["count"] == 1
+
+    state = hass.states.get("sensor.domestic_intelligence_service_notification_archive")
+    assert state.state == "2"
+    assert state.attributes["entries"][0]["title"] == "T"
+
+
+async def test_archive_limit_and_age(hass: HomeAssistant) -> None:
+    from datetime import timedelta
+    from homeassistant.util import dt as dt_util
+
+    _register_services(hass)
+    entry = await _setup(hass, home=True, archive_max=50)
+    archive = entry.runtime_data.archive
+    for i in range(55):
+        archive.async_add("send", f"T{i}", "M", None)
+    assert len(archive.entries) == 50
+    assert archive.entries[0]["title"] == "T5"
+    archive.entries[0]["time"] = (dt_util.utcnow() - timedelta(days=31)).isoformat()
+    archive.async_add("send", "neu", "M", None)
+    assert archive.entries[0]["title"] == "T6"
+
+
+async def test_archive_ask(hass: HomeAssistant) -> None:
+    calls = _register_services(hass)
+    entry = await _setup(hass, home=True)
+    task = await _ask_task(hass)
+    await asyncio.sleep(0.05)
+    pushes = [c for c in calls["push"] if c.data.get("message") == "Starten?"]
+    action = pushes[0].data["data"]["actions"][0]["action"]
+    hass.bus.async_fire("mobile_app_notification_action", {"action": action})
+    await task
+    ask = [e for e in entry.runtime_data.archive.entries if e["kind"] == "ask"][-1]
+    assert ask["result"]["answer"] == "yes"
+    assert ask["result"]["via"] == "push"
+
+
+async def test_replay_reads_latest(hass: HomeAssistant) -> None:
+    calls = _register_services(hass, ai_text="")
+    entry = await _setup(hass, home=True, ai_task_entity=None)
+    for msg in ("eins", "zwei", "drei", "vier"):
+        await hass.services.async_call(
+            DOMAIN, "send", {"title": "X", "message": msg, "speakers": []}, blocking=True
+        )
+    calls["tts"].clear()
+    resp = await hass.services.async_call(
+        DOMAIN, "replay", {"speakers": ["media_player.schlaf"]}, blocking=True, return_response=True
+    )
+    assert resp["count"] == 3
+    # newest first, without "eins"
+    assert resp["text"].index("vier") < resp["text"].index("zwei")
+    assert "eins" not in resp["text"]
+    assert calls["tts"][-1].data["media_player_entity_id"] == ["media_player.schlaf"]
+    # a given speaker is used even if someone is detected elsewhere
+    hass.states.async_set("binary_sensor.kueche", "on")
+    calls["tts"].clear()
+    await hass.services.async_call(
+        DOMAIN, "replay", {"speakers": ["media_player.studio"]}, blocking=True, return_response=True
+    )
+    assert calls["tts"][-1].data["media_player_entity_id"] == ["media_player.studio"]
+
+    # only the text (e.g. for Assist)
+    calls["tts"].clear()
+    resp = await hass.services.async_call(
+        DOMAIN, "replay", {"count": 1, "announce": False}, blocking=True, return_response=True
+    )
+    assert resp["count"] == 1 and calls["tts"] == []
+
+
+async def test_replay_with_ai_and_empty(hass: HomeAssistant) -> None:
+    calls = _register_services(hass, ai_text="Kurz gesagt: alles gut.")
+    entry = await _setup(hass, home=True)
+    resp = await hass.services.async_call(
+        DOMAIN, "replay", {"announce": False}, blocking=True, return_response=True
+    )
+    assert resp["count"] == 0 and calls["ai"] == []
+    await hass.services.async_call(
+        DOMAIN, "send", {"title": "X", "message": "a", "speakers": []}, blocking=True
+    )
+    resp = await hass.services.async_call(
+        DOMAIN, "replay", {"announce": False}, blocking=True, return_response=True
+    )
+    assert resp["text"] == "Kurz gesagt: alles gut."
+    assert len(calls["ai"]) == 1
+
+
+async def test_archive_survives_reload(hass: HomeAssistant) -> None:
+    _register_services(hass)
+    entry = await _setup(hass, home=True)
+    entry.runtime_data.archive.async_add("send", "bleibt", "M", None)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.archive.entries[-1]["title"] == "bleibt"

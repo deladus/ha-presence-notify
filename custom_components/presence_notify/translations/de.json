@@ -112,7 +112,10 @@
           "emergency_repeat_minutes": "Notfall: wiederholen alle",
           "emergency_repeat_max": "Notfall: maximale Wiederholungen",
           "ask_alexa": "Alexa-Rückfragen (nur für Experten)",
-          "pet_mode": "Haustiermodus (zuerst Haustür)"
+          "pet_mode": "Haustiermodus (zuerst Haustür)",
+          "ai_single_message": "KI-Briefing auch bei einer einzelnen Nachricht",
+          "archive_max": "Archiv: maximale Anzahl Nachrichten",
+          "replay_count": "Briefing auf Zuruf: Anzahl Nachrichten"
         },
         "data_description": {
           "push_on_arrival": "Sonst kommt der Push erst bei Bewegung im Heimkehr-Raum, zusammen mit der Ansage.",
@@ -123,7 +126,10 @@
           "max_pending": "Gespeichert wird nur, wenn niemand zu Hause ist. Erlaubt sind 1–100, Standard 20. Gleiche Meldungen belegen nur einen Platz und werden gezählt („3-mal“). Meldungen mit Bild belegen je einen eigenen Platz. Ist der Speicher voll, fällt die älteste Meldung weg.",
           "high_priority_push": "Gilt für normale Nachrichten. Notfall, Dringend und Niedrig verwenden immer ihre eigene Priorität.",
           "emergency_repeat_minutes": "Notfall-Meldungen werden wiederholt (Push und Ansage), bis jemand quittiert.",
-          "emergency_repeat_max": "Wie oft ein Notfall nach der ersten Meldung wiederholt wird (0 = keine Wiederholung). Er endet früher, wenn jemand im Push „Gesehen“ drückt, die Alexa-Frage mit Ja beantwortet, die Schaltfläche „Notfall quittieren“ drückt oder die Nachricht mit presence_notify.clear entfernt wird."
+          "emergency_repeat_max": "Wie oft ein Notfall nach der ersten Meldung wiederholt wird (0 = keine Wiederholung). Er endet früher, wenn jemand im Push „Gesehen“ drückt, die Alexa-Frage mit Ja beantwortet, die Schaltfläche „Notfall quittieren“ drückt oder die Nachricht mit presence_notify.clear entfernt wird.",
+          "ai_single_message": "Nur mit KI-Aufgabe. An: Auch eine einzelne verpasste Nachricht wird als KI-Text mit dem Titel „Willkommen zu Hause“ angesagt (Bild und Erinnerungs-Knöpfe bleiben). Aus: Eine einzelne Nachricht behält ihren eigenen Text („Verpasst: …“). Mehrere Nachrichten fasst die KI immer zusammen.",
+          "archive_max": "Jede Nachricht und jede Frage landet mit Absender (Automation oder Skript) und Ergebnis im Archiv. Einträge älter als 30 Tage werden ebenfalls entfernt – was zuerst greift.",
+          "replay_count": "Wie viele der letzten Nachrichten presence_notify.replay vorliest („Was gibt's Neues?“), auch bereits zugestellte."
         }
       },
       "persons": {
@@ -215,6 +221,9 @@
       },
       "last_delivery": {
         "name": "Letzte Zustellung"
+      },
+      "archive": {
+        "name": "Nachrichten-Archiv"
       }
     },
     "binary_sensor": {
@@ -306,6 +315,10 @@
         "actions": {
           "name": "Aktionsknöpfe",
           "description": "Knöpfe im Push. Ohne Link löst ein Knopf das Ereignis mobile_app_notification_action mit der Kennung aus (leer = aus dem Titel gebildet, z. B. PN_GARAGE_OFFNEN). Mit Link öffnet der Knopf ihn."
+        },
+        "click_url": {
+          "name": "Beim Antippen öffnen",
+          "description": "Dashboard-Pfad oder Link, der beim Antippen des Pushs geöffnet wird, z. B. /lovelace/energie. Setzt url (iOS) und clickAction (Android); Angaben in den Zusatzdaten haben Vorrang."
         }
       }
     },
@@ -374,6 +387,54 @@
           "description": "Für Auswahl, Zahl und Text: was Alexa nach einer Antwort auf ihre Frage sagt. {value} wird durch die Antwort ersetzt. Standard: „Alles klar: {value}.“"
         }
       }
+    },
+    "replay": {
+      "name": "Briefing auf Zuruf",
+      "description": "Liest die letzten Nachrichten erneut vor („Was gibt's Neues?“) – auch bereits zugestellte. Mit KI-Aufgabe zusammengefasst, sonst als Liste. Auch in der Ruhezeit, weil jemand gefragt hat. Gibt den Text zurück (z. B. für eine Assist-Antwort).",
+      "fields": {
+        "count": {
+          "name": "Anzahl",
+          "description": "Wie viele der letzten Nachrichten (Standard: Einstellung „Briefing auf Zuruf“, 3–5)."
+        },
+        "speakers": {
+          "name": "Lautsprecher",
+          "description": "Auf diesen Lautsprechern ansagen (Standard: Lautsprecher in Hörweite), z. B. der zuletzt angesprochene Echo."
+        },
+        "announce": {
+          "name": "Ansagen",
+          "description": "Aus: nur den Text zurückgeben, z. B. für eine Assist-Antwort."
+        }
+      }
+    },
+    "get_archive": {
+      "name": "Archiv abrufen",
+      "description": "Gibt archivierte Nachrichten und Fragen zurück, neueste zuerst, mit Absender und Ergebnis (Push an wen, Ansage wo, gespeichert, später zugestellt, Antwort).",
+      "fields": {
+        "sender": {
+          "name": "Absender",
+          "description": "Nur Einträge dieser Automation oder dieses Skripts (Name oder Entitäts-ID, ein Teil genügt)."
+        },
+        "since": {
+          "name": "Ab",
+          "description": "Nur Einträge ab diesem Zeitpunkt."
+        },
+        "until": {
+          "name": "Bis",
+          "description": "Nur Einträge bis zu diesem Zeitpunkt."
+        },
+        "limit": {
+          "name": "Höchstens",
+          "description": "Höchstens so viele Einträge."
+        },
+        "kind": {
+          "name": "Art",
+          "description": "Nur Nachrichten (send) oder nur Fragen (ask)."
+        }
+      }
+    },
+    "clear_archive": {
+      "name": "Archiv leeren",
+      "description": "Löscht alle Einträge im Archiv."
     }
   },
   "selector": {
@@ -398,6 +459,12 @@
         "choice": "Auswahl",
         "number": "Zahl",
         "text": "Text"
+      }
+    },
+    "archive_kind": {
+      "options": {
+        "send": "Nachrichten",
+        "ask": "Fragen"
       }
     }
   },

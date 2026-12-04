@@ -91,6 +91,11 @@ send:
           max: 1440
           unit_of_measurement: min
           mode: box
+    click_url:
+      required: false
+      example: "/lovelace/energy"
+      selector:
+        text:
     actions:
       required: false
       selector:
@@ -190,3 +195,59 @@ ask:
       example: "All right, starting on the {value}."
       selector:
         text:
+
+replay:
+  fields:
+    count:
+      required: false
+      example: 3
+      selector:
+        number:
+          min: 1
+          max: 20
+          mode: box
+    speakers:
+      required: false
+      selector:
+        entity:
+          domain: media_player
+          multiple: true
+    announce:
+      required: false
+      default: true
+      selector:
+        boolean:
+
+get_archive:
+  fields:
+    sender:
+      required: false
+      example: "Waschmaschine"
+      selector:
+        text:
+    since:
+      required: false
+      selector:
+        datetime:
+    until:
+      required: false
+      selector:
+        datetime:
+    limit:
+      required: false
+      example: 20
+      selector:
+        number:
+          min: 1
+          max: 200
+          mode: box
+    kind:
+      required: false
+      selector:
+        select:
+          translation_key: archive_kind
+          options:
+            - send
+            - ask
+
+clear_archive:

@@ -14,6 +14,19 @@ from homeassistant.helpers.typing import ConfigType
 
 from .const import (
     ATTR_ACTIONS,
+    ATTR_ANNOUNCE,
+    ATTR_CLICK_URL,
+    ATTR_COUNT,
+    ATTR_KIND,
+    ATTR_LIMIT,
+    ATTR_SENDER,
+    ATTR_SINCE,
+    ATTR_UNTIL,
+    KIND_ASK,
+    KIND_SEND,
+    SERVICE_CLEAR_ARCHIVE,
+    SERVICE_GET_ARCHIVE,
+    SERVICE_REPLAY,
     ATTR_ANNOUNCEMENT,
     ATTR_ANSWER_TYPE,
     ATTR_OPTIONS,
@@ -71,6 +84,7 @@ SEND_SCHEMA = vol.Schema(
         vol.Optional(ATTR_ANNOUNCEMENT): cv.string,
         vol.Optional(ATTR_REMINDER, default=False): cv.boolean,
         vol.Optional(ATTR_REMIND_EVERY): vol.All(vol.Coerce(float), vol.Range(min=1, max=1440)),
+        vol.Optional(ATTR_CLICK_URL): cv.string,
         vol.Optional(ATTR_ACTIONS): vol.All(
             cv.ensure_list,
             [
@@ -99,6 +113,22 @@ ASK_SCHEMA = vol.Schema(
     }
 )
 DELIVER_SCHEMA = vol.Schema({vol.Optional(ATTR_SPEAKERS): cv.entity_ids})
+REPLAY_SCHEMA = vol.Schema(
+    {
+        vol.Optional(ATTR_COUNT): vol.All(vol.Coerce(int), vol.Range(min=1, max=20)),
+        vol.Optional(ATTR_SPEAKERS): cv.entity_ids,
+        vol.Optional(ATTR_ANNOUNCE, default=True): cv.boolean,
+    }
+)
+GET_ARCHIVE_SCHEMA = vol.Schema(
+    {
+        vol.Optional(ATTR_SENDER): cv.string,
+        vol.Optional(ATTR_SINCE): cv.datetime,
+        vol.Optional(ATTR_UNTIL): cv.datetime,
+        vol.Optional(ATTR_LIMIT): vol.All(vol.Coerce(int), vol.Range(min=1, max=200)),
+        vol.Optional(ATTR_KIND): vol.In([KIND_SEND, KIND_ASK]),
+    }
+)
 REMOVE_SCHEMA = vol.Schema({vol.Required(ATTR_TAG): cv.string})
 
 
@@ -132,6 +162,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             data.get(ATTR_ANNOUNCEMENT),
             data.get(ATTR_REMINDER, False),
             data.get(ATTR_REMIND_EVERY),
+            data.get(ATTR_CLICK_URL),
+            context=call.context,
         )
 
     async def _deliver(call: ServiceCall) -> None:
@@ -169,11 +201,51 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             answer_type,
             options,
             data.get(ATTR_TEXT_ANSWER),
+            context=call.context,
         )
 
     hass.services.async_register(
         DOMAIN, SERVICE_ASK, _ask, schema=ASK_SCHEMA, supports_response=SupportsResponse.ONLY
     )
+
+    async def _replay(call: ServiceCall) -> ServiceResponse:
+        data = call.data
+        return await _manager(hass).async_replay(
+            data.get(ATTR_COUNT), data.get(ATTR_SPEAKERS), data.get(ATTR_ANNOUNCE, True)
+        )
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_REPLAY,
+        _replay,
+        schema=REPLAY_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+
+    async def _get_archive(call: ServiceCall) -> ServiceResponse:
+        data = call.data
+        kind = data.get(ATTR_KIND)
+        entries = _manager(hass).archive.query(
+            sender=data.get(ATTR_SENDER),
+            since=data.get(ATTR_SINCE),
+            until=data.get(ATTR_UNTIL),
+            limit=data.get(ATTR_LIMIT),
+            kinds=(kind,) if kind else None,
+        )
+        return {"count": len(entries), "entries": entries}
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_GET_ARCHIVE,
+        _get_archive,
+        schema=GET_ARCHIVE_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+
+    async def _clear_archive(call: ServiceCall) -> None:
+        _manager(hass).archive.async_clear()
+
+    hass.services.async_register(DOMAIN, SERVICE_CLEAR_ARCHIVE, _clear_archive)
     return True
 
 
@@ -194,4 +266,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: PresenceNotifyConfigEnt
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
         entry.runtime_data.async_unload()
+        # write the archive now, so a reload does not lose the last entries
+        await entry.runtime_data.archive.async_flush()
     return unloaded
