@@ -1816,11 +1816,12 @@ async def test_ws_config_needs_admin(hass: HomeAssistant, hass_ws_client, hass_r
     assert not res["success"] and res["error"]["code"] == "unauthorized"
 
 
-async def test_panel_registered_and_option_off(hass: HomeAssistant, hass_ws_client) -> None:
+async def test_panel_registered_and_option_off(hass: HomeAssistant) -> None:
     from homeassistant.components.frontend import DATA_PANELS
+    from homeassistant.setup import async_setup_component
 
     _register_services(hass)
-    await hass_ws_client(hass)  # sets up http
+    assert await async_setup_component(hass, "http", {})  # web server, not started
     entry = await _setup(hass, home=True)
     panel = hass.data[DATA_PANELS]["presence-notify"]
     assert panel.config["_panel_custom"]["name"] == "presence-notify-panel"
