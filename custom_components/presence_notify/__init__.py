@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import voluptuous as vol
@@ -14,6 +15,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from .const import (
     ATTR_ACTIONS,
+    CONF_PANEL,
     ATTR_ANNOUNCE,
     ATTR_CLICK_URL,
     ATTR_COUNT,
@@ -63,8 +65,12 @@ from .const import (
     SERVICE_SEND,
 )
 from .manager import PresenceNotifyManager
+from .panel import async_register_panel, async_remove_panel
+from .websocket import async_register as async_register_websocket
 
 type PresenceNotifyConfigEntry = ConfigEntry[PresenceNotifyManager]
+
+_LOGGER = logging.getLogger(__name__)
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -246,6 +252,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         _manager(hass).archive.async_clear()
 
     hass.services.async_register(DOMAIN, SERVICE_CLEAR_ARCHIVE, _clear_archive)
+    async_register_websocket(hass)
     return True
 
 
@@ -255,6 +262,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: PresenceNotifyConfigEntr
     entry.runtime_data = manager
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_reload))
+    if entry.options.get(CONF_PANEL, True):
+        try:
+            await async_register_panel(hass)
+        except Exception:  # noqa: BLE001 - the page must never block the integration
+            _LOGGER.exception("Sidebar page could not be registered")
+    else:
+        async_remove_panel(hass)
     return True
 
 
@@ -266,6 +280,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: PresenceNotifyConfigEnt
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
         entry.runtime_data.async_unload()
+        # the page stays while reloading (e.g. after saving the settings on it)
         # write the archive now, so a reload does not lose the last entries
         await entry.runtime_data.archive.async_flush()
     return unloaded
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: PresenceNotifyConfigEntry) -> None:
+    """Integration deleted: remove the page from the sidebar."""
+    async_remove_panel(hass)

@@ -20,6 +20,7 @@ from .const import (
     CONF_AI_SINGLE,
     CONF_AI_TASK,
     CONF_ARCHIVE_MAX,
+    CONF_PANEL,
     CONF_REPLAY_COUNT,
     DEFAULT_ARCHIVE_MAX,
     DEFAULT_REPLAY_COUNT,
@@ -103,6 +104,7 @@ def _general_schema(full: bool) -> vol.Schema:
         ),
         vol.Required(CONF_PET_MODE, default=False): selector.BooleanSelector(),
         vol.Required(CONF_ASK_ALEXA, default=False): selector.BooleanSelector(),
+        vol.Required(CONF_PANEL, default=True): selector.BooleanSelector(),
     }
     if full:
         fields.update(

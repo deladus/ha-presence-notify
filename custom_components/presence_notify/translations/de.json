@@ -15,14 +15,16 @@
           "tts_entity": "TTS-Dienst für Nicht-Alexa-Lautsprecher (optional)",
           "home_entity": "Anwesenheitsquelle (optional)",
           "ask_alexa": "Alexa-Rückfragen (nur für Experten)",
-          "pet_mode": "Haustiermodus (zuerst Haustür)"
+          "pet_mode": "Haustiermodus (zuerst Haustür)",
+          "show_panel": "Seite in der Seitenleiste"
         },
         "data_description": {
           "ai_task_entity": "Fasst mehrere verpasste Nachrichten zu einer Ansage zusammen. Ohne KI wird eine einfache Liste vorgelesen.",
           "tts_entity": "Alexa-Media-Lautsprecher werden direkt angesprochen, andere Lautsprecher brauchen einen TTS-Dienst.",
           "home_entity": "Z. B. ein Hausmodus (Auswahlliste) oder ein Ist-jemand-zuhause-Sensor. Wenn gesetzt, entscheidet sie, ob jemand zu Hause ist; die Personen legen dann nur fest, wer Push bekommt.",
           "ask_alexa": "Alexa kann Ja/Nein-Fragen in dem Raum stellen, in dem gerade jemand erkannt wird. Funktioniert nur, wenn der Alexa-Skill „Actionable Notifications“ samt Skript in Home Assistant bereits eingerichtet ist. Nur für Experten empfohlen – siehe Anleitung: {docs_url}",
-          "pet_mode": "Bewegung im Heimkehr-Raum zählt erst, nachdem eine Eingangstür geöffnet wurde. So lösen Haustiere oder ein Saugroboter das Briefing nicht aus, bevor ihr im Raum seid."
+          "pet_mode": "Bewegung im Heimkehr-Raum zählt erst, nachdem eine Eingangstür geöffnet wurde. So lösen Haustiere oder ein Saugroboter das Briefing nicht aus, bevor ihr im Raum seid.",
+          "show_panel": "Fügt die Seite „Nachrichtendienst“ zur Seitenleiste hinzu: Archiv, gespeicherte Nachrichten und alle Einstellungen an einem Ort."
         }
       },
       "persons": {
@@ -115,7 +117,8 @@
           "pet_mode": "Haustiermodus (zuerst Haustür)",
           "ai_single_message": "KI-Briefing auch bei einer einzelnen Nachricht",
           "archive_max": "Archiv: maximale Anzahl Nachrichten",
-          "replay_count": "Briefing auf Zuruf: Anzahl Nachrichten"
+          "replay_count": "Briefing auf Zuruf: Anzahl Nachrichten",
+          "show_panel": "Seite in der Seitenleiste"
         },
         "data_description": {
           "push_on_arrival": "Sonst kommt der Push erst bei Bewegung im Heimkehr-Raum, zusammen mit der Ansage.",
@@ -129,7 +132,8 @@
           "emergency_repeat_max": "Wie oft ein Notfall nach der ersten Meldung wiederholt wird (0 = keine Wiederholung). Er endet früher, wenn jemand im Push „Gesehen“ drückt, die Alexa-Frage mit Ja beantwortet, die Schaltfläche „Notfall quittieren“ drückt oder die Nachricht mit presence_notify.clear entfernt wird.",
           "ai_single_message": "Nur mit KI-Aufgabe. An: Auch eine einzelne verpasste Nachricht wird als KI-Text mit dem Titel „Willkommen zu Hause“ angesagt (Bild und Erinnerungs-Knöpfe bleiben). Aus: Eine einzelne Nachricht behält ihren eigenen Text („Verpasst: …“). Mehrere Nachrichten fasst die KI immer zusammen.",
           "archive_max": "Jede Nachricht und jede Frage landet mit Absender (Automation oder Skript) und Ergebnis im Archiv. Einträge älter als 30 Tage werden ebenfalls entfernt – was zuerst greift.",
-          "replay_count": "Wie viele der letzten Nachrichten presence_notify.replay vorliest („Was gibt's Neues?“), auch bereits zugestellte."
+          "replay_count": "Wie viele der letzten Nachrichten presence_notify.replay vorliest („Was gibt's Neues?“), auch bereits zugestellte.",
+          "show_panel": "Fügt die Seite „Nachrichtendienst“ zur Seitenleiste hinzu: Archiv, gespeicherte Nachrichten und alle Einstellungen an einem Ort."
         }
       },
       "persons": {

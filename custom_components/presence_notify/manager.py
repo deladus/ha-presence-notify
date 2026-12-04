@@ -487,6 +487,8 @@ class PresenceNotifyManager:
         """Load stored messages and start listening for arrivals."""
         stored = await self._store.async_load() or {}
         self.pending = stored.get("pending", [])
+        for item in self.pending:
+            item.setdefault("id", uuid.uuid4().hex[:12])
         last = stored.get("last_delivery")
         self.last_delivery = dt_util.parse_datetime(last) if last else None
         self._expiries = {
@@ -736,7 +738,7 @@ class PresenceNotifyManager:
             KIND_SEND,
             title,
             message,
-            sender or self.senders.resolve(context),
+            sender or await self.senders.async_resolve(context),
             priority=priority,
             tag=tag,
             reminder=True if reminder else None,
@@ -1073,6 +1075,7 @@ class PresenceNotifyManager:
             if has_image:
                 data = await self._async_snapshot(data)
             new_item: dict[str, Any] = {
+                "id": uuid.uuid4().hex[:12],
                 "title": title,
                 "message": message,
                 "data": data,
@@ -1164,6 +1167,21 @@ class PresenceNotifyManager:
             self._unsubs.append(async_call_later(self.hass, delay, _later))
         else:
             self.hass.async_add_executor_job(_remove)
+
+    async def async_delete_pending(self, item_id: str) -> bool:
+        """Delete one stored message without delivering it."""
+        removed = [i for i in self.pending if i.get("id") == item_id]
+        if not removed:
+            return False
+        self.pending = [i for i in self.pending if i.get("id") != item_id]
+        self._archive_items(removed, cleared=dt_util.utcnow().isoformat())
+        self._delete_snapshots(removed)
+        if not self.pending:
+            self._stop_waiting()
+        else:
+            self._prepared = None
+        await self._async_save()
+        return True
 
     async def async_clear(self) -> None:
         self._archive_items(self.pending, cleared=dt_util.utcnow().isoformat())
@@ -1330,16 +1348,32 @@ class PresenceNotifyManager:
             await self._push_items(items, title, message, data)
             self._prepared = (items, title, message)
 
-    async def async_deliver(self, speakers: list[str] | None = None) -> None:
-        """Deliver all pending messages as one briefing (ignores quiet hours)."""
+    async def async_deliver(
+        self, speakers: list[str] | None = None, only_ids: list[str] | None = None
+    ) -> None:
+        """Deliver pending messages as one briefing (ignores quiet hours).
+
+        ``only_ids`` delivers just these stored messages (e.g. from the page);
+        the others stay stored.
+        """
         async with self._deliver_lock:
             if not self.pending:
                 return
-            items = self.pending
+            if only_ids is not None:
+                wanted = set(only_ids)
+                items = [i for i in self.pending if i.get("id") in wanted]
+                if not items:
+                    return
+                rest = [i for i in self.pending if i.get("id") not in wanted]
+            else:
+                items, rest = self.pending, []
             prepared = self._prepared if self._prepared and self._prepared[0] == items else None
-            # clear first so nothing new is lost or delivered twice
-            self.pending = []
-            self._stop_waiting()
+            # take them out first so nothing new is lost or delivered twice
+            self.pending = rest
+            if not rest:
+                self._stop_waiting()
+            else:
+                self._prepared = None
             await self._async_save()
 
             if speakers is None:
@@ -1886,7 +1920,7 @@ class PresenceNotifyManager:
             KIND_ASK,
             title,
             question,
-            self.senders.resolve(context),
+            await self.senders.async_resolve(context),
             answer_type=kind_of,
             options=opts,
         )

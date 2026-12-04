@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.0b1 (beta)
+- **Own page in the sidebar** ("Intelligence Service" / "Nachrichtendienst"), added automatically for every user, can be switched off in the general settings (new option "Sidebar page")
+  - **Archive:** search, filter by type, sender and period, details per entry; clear the archive (administrators)
+  - **Stored:** deliver or delete stored notifications one by one or all at once (delivering a single one keeps waiting for the rest)
+  - **Settings** (administrators): all general settings, persons with their notify service and rooms – add, edit, remove – without the detour via Devices & services. Checked before saving (e.g. unique room names, pet mode needs a door); saving reloads the integration
+  - Updates live; German and English; works in light and dark themes and on the phone
+- WebSocket API for the page: `presence_notify/data`, `/subscribe`, `/pending/delete`, `/pending/deliver`, `/pending/clear`, `/archive/clear`, `/config/get`, `/config/set` (settings and archive clearing for administrators only)
+- Stored notifications now have an id
+- Fix: in the archive, a call from a user account without a person showed the user id as sender – now the name of the user account
+
 ## 0.7.0b1 (beta)
 - **Archive:** every `presence_notify.send` and `presence_notify.ask` is kept with its sender and result, in its own file (not the recorder)
   - Sender: the automation or script behind the call, found through its context – no extra field in your automations. From the UI: the person; re-sent reminders: "Reminder"

@@ -58,6 +58,12 @@ DEFAULT_REPLAY_COUNT = 3
 ARCHIVE_SENSOR_ENTRIES = 10
 # AI briefing also for a single missed notification (only with an AI task)
 CONF_AI_SINGLE = "ai_single_message"
+# Own page in the sidebar (0.8.0)
+CONF_PANEL = "show_panel"
+PANEL_URL_PATH = "presence-notify"
+PANEL_COMPONENT = "presence-notify-panel"
+PANEL_STATIC_URL = "/presence_notify_static"
+PANEL_ICON = "mdi:message-text-clock-outline"
 
 DEFAULT_QUIET_START = "22:30:00"
 DEFAULT_QUIET_END = "08:00:00"

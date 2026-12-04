@@ -1701,3 +1701,131 @@ async def test_archive_survives_reload(hass: HomeAssistant) -> None:
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
     assert entry.runtime_data.archive.entries[-1]["title"] == "bleibt"
+
+
+# ------------------------------------------------------------------ 0.8.0
+
+
+async def test_sender_falls_back_to_user_name(hass: HomeAssistant, hass_admin_user) -> None:
+    from homeassistant.core import Context
+
+    _register_services(hass)
+    entry = await _setup(hass, home=True)
+    await hass.services.async_call(
+        DOMAIN, "send", {"title": "T", "message": "M", "speakers": []},
+        blocking=True, context=Context(user_id=hass_admin_user.id),
+    )
+    sender = entry.runtime_data.archive.entries[-1]["sender"]
+    assert sender["name"] == hass_admin_user.name
+
+
+async def test_ws_data_and_pending_actions(hass: HomeAssistant, hass_ws_client) -> None:
+    calls = _register_services(hass)
+    entry = await _setup(hass, home=False, ai_single_message=False)
+    for msg in ("a", "b"):
+        await hass.services.async_call(DOMAIN, "send", {"title": "X", "message": msg}, blocking=True)
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": "presence_notify/data"})
+    res = await client.receive_json()
+    assert res["success"]
+    pending = res["result"]["pending"]
+    assert len(pending) == 2 and all(p.get("id") for p in pending)
+    assert len(res["result"]["archive"]) == 2
+
+    # delete one
+    await client.send_json_auto_id({"type": "presence_notify/pending/delete", "item_id": pending[0]["id"]})
+    res = await client.receive_json()
+    assert res["result"]["deleted"] is True
+    assert [p["message"] for p in entry.runtime_data.pending] == ["b"]
+    assert "cleared" in entry.runtime_data.archive.entries[0]["result"]
+
+    # deliver only one of two
+    await hass.services.async_call(DOMAIN, "send", {"title": "X", "message": "c"}, blocking=True)
+    hass.states.async_set("person.dennis", "home")  # starts waiting (return rooms)
+    await hass.async_block_till_done()
+    calls["push"].clear()
+    ids = [p["id"] for p in entry.runtime_data.pending]
+    await client.send_json_auto_id({"type": "presence_notify/pending/deliver", "ids": [ids[0]]})
+    res = await client.receive_json()
+    assert res["success"]
+    assert [p["message"] for p in entry.runtime_data.pending] == ["c"]
+    assert calls["push"][-1].data["message"].startswith("b")
+    assert entry.runtime_data.waiting  # still waiting for the rest
+
+
+async def test_ws_subscribe_gets_updates(hass: HomeAssistant, hass_ws_client) -> None:
+    _register_services(hass)
+    await _setup(hass, home=False)
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": "presence_notify/subscribe"})
+    res = await client.receive_json()
+    assert res["success"]
+    await hass.services.async_call(DOMAIN, "send", {"title": "X", "message": "a"}, blocking=True)
+    event = await client.receive_json()
+    assert event["type"] == "event" and event["event"]["changed"] is True
+
+
+async def test_ws_config_get_and_set(hass: HomeAssistant, hass_ws_client) -> None:
+    _register_services(hass)
+    entry = await _setup(hass, home=True)
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": "presence_notify/config/get"})
+    res = await client.receive_json()
+    assert res["success"]
+    opts = res["result"]["options"]
+    assert opts["archive_max"] == 100 and opts["show_panel"] is True
+    assert "notify.dennis_alle_geraete" in res["result"]["notify_services"]
+
+    # change settings, add a room, remove a person
+    opts["quiet_start"] = "23:00"
+    opts["archive_max"] = 200
+    opts["persons"] = opts["persons"][:1]
+    opts["rooms"].append({"name": "Büro", "speaker": "media_player.buero", "presence": [],
+                          "return_room": False, "hold_minutes": 2, "emergency_volume_step": 4})
+    await client.send_json_auto_id({"type": "presence_notify/config/set", "options": opts})
+    res = await client.receive_json()
+    assert res["success"], res
+    await hass.async_block_till_done()
+    assert entry.options["quiet_start"] == "23:00:00"
+    assert entry.options["archive_max"] == 200
+    assert len(entry.options["persons"]) == 1
+    assert entry.options["rooms"][-1]["name"] == "Büro"
+    assert entry.runtime_data.rooms[-1]["hold_minutes"] == 2  # reloaded
+
+    # invalid: duplicate room name
+    opts["rooms"].append(dict(opts["rooms"][0]))
+    await client.send_json_auto_id({"type": "presence_notify/config/set", "options": opts})
+    res = await client.receive_json()
+    assert not res["success"] and res["error"]["code"] == "invalid"
+
+    # invalid: pet mode without doors
+    opts["rooms"].pop()
+    opts["pet_mode"] = True
+    opts["entry_doors"] = []
+    await client.send_json_auto_id({"type": "presence_notify/config/set", "options": opts})
+    res = await client.receive_json()
+    assert not res["success"] and "entry_doors" in res["error"]["message"]
+
+
+async def test_ws_config_needs_admin(hass: HomeAssistant, hass_ws_client, hass_read_only_access_token) -> None:
+    _register_services(hass)
+    await _setup(hass, home=True)
+    client = await hass_ws_client(hass, hass_read_only_access_token)
+    await client.send_json_auto_id({"type": "presence_notify/config/get"})
+    res = await client.receive_json()
+    assert not res["success"] and res["error"]["code"] == "unauthorized"
+
+
+async def test_panel_registered_and_option_off(hass: HomeAssistant, hass_ws_client) -> None:
+    from homeassistant.components.frontend import DATA_PANELS
+
+    _register_services(hass)
+    await hass_ws_client(hass)  # sets up http
+    entry = await _setup(hass, home=True)
+    panel = hass.data[DATA_PANELS]["presence-notify"]
+    assert panel.config["_panel_custom"]["name"] == "presence-notify-panel"
+    assert panel.config["_panel_custom"]["module_url"].startswith("/presence_notify_static/presence-notify-panel.js?v=")
+
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "show_panel": False})
+    await hass.async_block_till_done()
+    assert "presence-notify" not in hass.data.get(DATA_PANELS, {})

@@ -55,8 +55,12 @@ class SenderTracker:
         while len(self._by_context) > SENDER_CACHE:
             self._by_context.popitem(last=False)
 
-    def resolve(self, context: Context | None) -> dict[str, str] | None:
-        """Automation/script behind a context (own id first, then the parent)."""
+    async def async_resolve(self, context: Context | None) -> dict[str, str] | None:
+        """Automation/script behind a context (own id first, then the parent).
+
+        A call from the UI or the API gives the person of that user, or the
+        name of the user account when no person is linked to it.
+        """
         if context is None:
             return None
         sender = self._by_context.get(context.id)
@@ -65,13 +69,17 @@ class SenderTracker:
         if sender is not None:
             return dict(sender)
         if context.user_id:
-            return {"name": self._user_name(context.user_id), "entity_id": "", "user_id": context.user_id}
+            name = await self._user_name(context.user_id)
+            return {"name": name, "entity_id": "", "user_id": context.user_id}
         return None
 
-    def _user_name(self, user_id: str) -> str:
+    async def _user_name(self, user_id: str) -> str:
         for state in self.hass.states.async_all("person"):
             if state.attributes.get("user_id") == user_id:
                 return state.name
+        user = await self.hass.auth.async_get_user(user_id)
+        if user is not None and user.name:
+            return user.name
         return user_id
 
 

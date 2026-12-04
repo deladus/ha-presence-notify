@@ -22,6 +22,7 @@ One action, `presence_notify.send`, replaces your notification scripts:
 - **Coming home:** The service waits until motion is detected in a **return room** (e.g. living room or kitchen) rather than using a fixed delay. Then the briefing is announced there, **as one briefing**, even during quiet hours. With an AI task entity (e.g. Google Gemini), the notifications are summarized into a natural announcement ("Welcome home") – also a single one, unless you switch that off. Without one, a short list is read out.
 - **Archive:** every notification and question is kept with its **sender** (the automation or script that sent it, found automatically) and **what happened** (push to whom, announced where, stored, delivered later, answer). 50/100/200 entries, at most 30 days.
 - **Briefing on demand:** `presence_notify.replay` reads out the latest 3–5 notifications again – "What's new?" – also those already delivered.
+- **Own page in the sidebar:** archive with search and filters, stored notifications (deliver or delete one by one) and all settings including persons and rooms – no detour via *Settings → Devices & services*. See [Sidebar page](#sidebar-page).
 - The push with the briefing goes out **immediately on arrival** (optional: wait for motion instead).
 - **Pet mode** (optional): motion only counts after an entry door was opened or unlocked, so pets or a robot vacuum don't trigger the briefing before you are in the room.
 - If everybody leaves again before reaching a return room, notifications stay stored.
@@ -266,6 +267,15 @@ response_variable: archive
 # archive.entries: newest first
 ```
 
+## Sidebar page
+
+After installing, the page **Intelligence Service** (German: *Nachrichtendienst*) appears in the sidebar for every user – nothing to set up. It can be switched off in the general settings ("Sidebar page").
+
+- **Archive:** all notifications and questions, newest first, with sender and result as chips. Search, filter by type, sender and period; tap an entry for the details.
+- **Stored:** the notifications waiting for someone to come home, with count and image. Deliver or delete them one by one, or all at once.
+- **Settings** (administrators only): general settings, presence, store and briefing, emergency, Alexa questions, **persons** with their notify service and **rooms** (add, edit, remove). Saving reloads the integration, the page stays open. Entity fields offer the matching entities of your installation.
+- Updates live when something happens (new notification, delivery, answer).
+
 ## Briefing on demand: `presence_notify.replay`
 
 Reads out the latest notifications again – also those already delivered, because whoever is home has an empty store. With an AI task they are summarized, otherwise read as a list (newest first). The number comes from the general settings (3, 4 or 5) or `count`. It plays during quiet hours too, because someone asked. The response contains `text`, `count` and `speakers`.
@@ -341,6 +351,8 @@ Der Heimische Nachrichtendienst schickt Benachrichtigungen an alle, die zu Hause
 **Beim Antippen öffnen:** `click_url: /lovelace/energie` öffnet beim Antippen des Pushs dieses Dashboard (setzt `url` für iOS und `clickAction` für Android).
 
 **Archiv:** Jede Nachricht und jede Frage landet mit **Absender** (die Automation bzw. das Skript, automatisch über den Kontext ermittelt) und **Ergebnis** (Push an wen, Ansage wo, Ruhezeit, gespeichert, später im Briefing zugestellt, entfernt, verworfen; bei Fragen Antwort, von wem, per Push/Alexa) im Archiv – 50, 100 oder 200 Einträge, höchstens 30 Tage. Abruf mit `presence_notify.get_archive` (Filter `sender`, `since`, `until`, `limit`, `kind`), die letzten 10 stehen im Sensor „Nachrichten-Archiv“. Leeren mit `presence_notify.clear_archive`.
+
+**Eigene Seite in der Seitenleiste:** Nach der Installation steht „Nachrichtendienst“ für jeden Nutzer in der Seitenleiste (abschaltbar unter „Seite in der Seitenleiste“). Reiter **Archiv** (Suche, Filter nach Art, Absender und Zeitraum, Details pro Eintrag), **Gespeichert** (gespeicherte Nachrichten einzeln oder alle zustellen bzw. löschen) und **Einstellungen** (nur Administratoren): alle allgemeinen Einstellungen, Personen mit Push-Dienst und Räume anlegen, bearbeiten, entfernen – ohne Umweg über Geräte & Dienste. Speichern lädt die Integration neu, die Seite bleibt offen. Die Seite aktualisiert sich von selbst.
 
 **Briefing auf Zuruf:** `presence_notify.replay` liest die letzten 3, 4 oder 5 Nachrichten erneut vor (Einstellung oder `count`) – auch bereits zugestellte, mit KI zusammengefasst, auch in der Ruhezeit. Für „Alexa, was gibt's Neues?“ ein Skript mit `presence_notify.replay` an Alexa freigeben und per Routine starten; der angesprochene Echo ist der mit `last_called` (Beispiel oben). Für Assist `announce: false` und den zurückgegebenen `text` als Antwort nutzen.
 
