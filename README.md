@@ -64,7 +64,7 @@ You can try everything without touching your real setup:
 
 | Action | Purpose |
 |---|---|
-| `presence_notify.send` | `title`, `message`, optional `priority` (`emergency`/`urgent`/`normal`/`low`), `tag`, `store` (normal only), `remove_after` (minutes), `push_to` (`all`/`present`/`absent`), `recipients` (persons), `announcement` (own text for the speakers), `reminder` + `remind_every` (minutes), `click_url` (open a dashboard when the push is tapped), `data` (push extras such as `image`), `actions` (buttons, see below), `speakers` (limit to these), `ignore_quiet_hours` |
+| `presence_notify.send` | `title`, `message`, optional `priority` (`emergency`/`urgent`/`normal`/`low`), `tag`, `store` (normal only), `remove_after` (minutes), `push_to` (`all`/`present`/`absent`), `recipients` (persons), `announcement` (own text for the speakers), `reminder` + `remind_every` (minutes) + `remind_max`, `click_url` (open a dashboard when the push is tapped), `data` (push extras such as `image`), `actions` (buttons, see below), `speakers` (limit to these), `ignore_quiet_hours` |
 | `presence_notify.clear` | `tag`: remove a tagged notification from all phones and from the stored notifications; ends an emergency or reminder with this tag |
 | `presence_notify.deliver_pending` | Deliver stored notifications now as one briefing |
 | `presence_notify.clear_pending` | Delete stored notifications |
@@ -199,8 +199,9 @@ data:
 
 With `reminder: true` the push gets two buttons, **Done** and **Remind me later**:
 
-- **Remind me later** removes the push from all phones and sends the reminder again after `remind_every` minutes (default 60) – push and announcement, with a counter ("The laundry is done (snoozed 2 times)").
-- If nobody is home when it is due, it is stored and comes with the briefing after coming home.
+- **No reaction:** the reminder is sent again on its own after `remind_every` minutes (default 60) – push (replaces the old one) and announcement – at most `remind_max` times in a row (default 3, `0` = never on its own).
+- **Remind me later** removes the push from all phones and sends the reminder again after `remind_every` minutes – push and announcement, with a counter ("The laundry is done (snoozed 2 times)").
+- If nobody is home when it is due, it is stored and comes with the briefing after coming home. With several notifications in the briefing, the reminder also gets its own push with both buttons. The time then starts again.
 - **Done** – pressed by anyone – ends the reminder for everyone. `presence_notify.clear` with the same tag ends it as well, e.g. when the washing machine door is opened.
 - A reminder is always handled as priority **normal** (quiet hours, storing, `push_to` and `recipients` work as usual).
 
@@ -211,6 +212,7 @@ data:
   message: The laundry is done.
   reminder: true
   remind_every: 60
+  remind_max: 3
   tag: laundry
 ```
 
@@ -340,7 +342,7 @@ Der Heimische Nachrichtendienst schickt Benachrichtigungen an alle, die zu Hause
 
 **Eigener Ansagetext:** `announcement` wird statt „Titel: Nachricht“ angesagt – z. B. kurz „Es hat geklingelt“, im Push ausführlicher. Das Briefing gespeicherter Nachrichten nutzt weiter Titel und Nachricht.
 
-**Erinnerungen:** Mit `reminder: true` bekommt der Push die Knöpfe „Erledigt“ und „Später erinnern“. „Später erinnern“ nimmt den Push von allen Handys und sendet die Erinnerung nach `remind_every` Minuten (Standard 60) erneut – Push und Ansage, mit Zähler („2-mal verschoben“). Ist dann niemand zu Hause, wird sie gespeichert und kommt mit dem Briefing. „Erledigt“ (von irgendwem) oder `presence_notify.clear` mit der Kennung beendet sie für alle. Erinnerungen laufen immer als Priorität Normal.
+**Erinnerungen:** Mit `reminder: true` bekommt der Push die Knöpfe „Erledigt“ und „Später erinnern“. Reagiert niemand, kommt die Erinnerung nach `remind_every` Minuten (Standard 60) von selbst erneut – Push und Ansage –, höchstens `remind_max`-mal hintereinander (Standard 3, 0 = nie von selbst). „Später erinnern“ nimmt den Push bis dahin von allen Handys und zählt mit („2-mal verschoben“). Ist dann niemand zu Hause, wird sie gespeichert und kommt mit dem Briefing – bei mehreren Nachrichten zusätzlich als eigener Push mit beiden Knöpfen; ab da läuft die Zeit neu. „Erledigt“ (von irgendwem) oder `presence_notify.clear` mit der Kennung beendet sie für alle. Erinnerungen laufen immer als Priorität Normal.
 
 **Fragen (`presence_notify.ask`):** Ja/Nein (Standard), Auswahl (`answer_type: choice` mit `options`, im Push als Knöpfe, bei mehr als drei als Texteingabe), Zahl oder freier Text (Texteingabe im Push). Alexa fragt auf Wunsch im Raum mit der jüngsten Erkennung und ordnet die gesprochene Antwort zu. Passt eine Antwort nicht, wird mit Hinweis nachgefragt. Bei Zahl-Fragen per Alexa nur die Zahl sagen: Mit Einheit („zwanzig Grad“) schickt der Alexa-Skill ein Datum statt der Zahl – die Integration fragt dann einmal nach. Rückgabe: `answer` (`yes`/`no`/`answered`/`timeout`), `value` (die Antwort) und `by`. `text_answer` legt fest, was Alexa danach sagt (`{value}` = Antwort).
 

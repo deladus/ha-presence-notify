@@ -76,6 +76,7 @@ from .const import (
     DEFAULT_EMERGENCY_REPEATS,
     DEFAULT_EMERGENCY_STEP,
     DEFAULT_REMIND_EVERY,
+    DEFAULT_REMIND_MAX,
     DEFAULT_IMAGE_MERGE_SECONDS,
     DEFAULT_MAX_PENDING,
     DEFAULT_QUIET_END,
@@ -683,6 +684,7 @@ class PresenceNotifyManager:
         click_url: str | None = None,
         context: Context | None = None,
         sender: dict[str, str] | None = None,
+        remind_max: int | None = None,
     ) -> None:
         """Main entry point used by the presence_notify.send service.
 
@@ -701,9 +703,11 @@ class PresenceNotifyManager:
         room based. ``announcement`` replaces "title: message" on the speakers.
 
         ``reminder`` (always normal): the push gets "Done" and "Remind me
-        later"; later sends it again after ``remind_every`` minutes (push and
-        announcement), or stores it when nobody is home by then. Done (by
-        anyone) or presence_notify.clear with the tag ends it.
+        later". It is sent again after ``remind_every`` minutes (push and
+        announcement): after "later", and on its own if nobody reacts, then at
+        most ``remind_max`` times in a row. When nobody is home by then it is
+        stored and goes on after the briefing. Done (by anyone) or
+        presence_notify.clear with the tag ends it.
 
         ``click_url`` opens a dashboard (or any link) when the push is tapped.
         Every call is written to the archive with its sender (the automation
@@ -728,7 +732,9 @@ class PresenceNotifyManager:
                 "recipients": recipients,
                 "announcement": announcement,
                 "interval": float(remind_every or DEFAULT_REMIND_EVERY),
-                "count": 0,
+                "max": DEFAULT_REMIND_MAX if remind_max is None else int(remind_max),
+                "count": 0,  # snoozed
+                "repeats": 0,  # sent again without a reaction
                 "ts": dt_util.utcnow().timestamp(),
             }
         data = _with_actions(dict(data or {}), actions)
@@ -774,7 +780,8 @@ class PresenceNotifyManager:
         if remove_after:
             await self._async_set_expiry(tag, float(remove_after))  # type: ignore[arg-type]
         if rem_entry is not None:
-            data = await self._async_add_reminder(rem_entry, tag, data)  # type: ignore[arg-type]
+            # nobody home: stored, the time starts with the briefing
+            data = await self._async_add_reminder(rem_entry, tag, data, start=home)  # type: ignore[arg-type]
 
         targets = self._push_targets(priority, push_to, recipients)
 
@@ -920,7 +927,7 @@ class PresenceNotifyManager:
         return out
 
     async def _async_add_reminder(
-        self, entry: dict[str, Any], tag: str, data: dict[str, Any]
+        self, entry: dict[str, Any], tag: str, data: dict[str, Any], start: bool
     ) -> dict[str, Any]:
         # a new reminder with the same tag replaces the old one
         for old in [r for r, rem in self._reminders.items() if rem.get("tag") == tag]:
@@ -931,6 +938,8 @@ class PresenceNotifyManager:
         entry["tag"] = tag
         entry["data"]["tag"] = tag
         self._reminders[rid] = entry
+        if start:
+            self._schedule_repeat(rid)
         await self._async_save()
         return self._reminder_push_data(rid, data, [])
 
@@ -951,12 +960,50 @@ class PresenceNotifyManager:
         if rem is None:
             return
         rem["count"] = int(rem.get("count", 0)) + 1
-        due = dt_util.utcnow().timestamp() + float(rem["interval"]) * 60
-        rem["due"] = due
-        self._schedule_reminder(rid, due)
+        rem["repeats"] = 0
+        rem["snoozed"] = True
+        self._start_reminder(rid)
         await self._async_save()
         # gone from all phones until it is due again
         await self._clear_push(rem["tag"], self.persons)
+
+    @callback
+    def _start_reminder(self, rid: str) -> None:
+        rem = self._reminders[rid]
+        due = dt_util.utcnow().timestamp() + float(rem["interval"]) * 60
+        rem["due"] = due
+        self._schedule_reminder(rid, due)
+
+    @callback
+    def _schedule_repeat(self, rid: str) -> None:
+        """Remind again on its own if nobody reacts, up to the maximum."""
+        rem = self._reminders[rid]
+        if int(rem.get("repeats", 0)) < int(rem.get("max", DEFAULT_REMIND_MAX)):
+            self._start_reminder(rid)
+
+    def _reminder_of(self, item: dict[str, Any]) -> str | None:
+        """Id of the open reminder behind a stored message."""
+        if not (tag := item.get("tag")):
+            return None
+        return next((r for r, rem in self._reminders.items() if rem.get("tag") == tag), None)
+
+    @callback
+    def _resume_reminders(self, items: list[dict[str, Any]]) -> None:
+        """Stored reminders were delivered: their time starts now."""
+        for item in items:
+            rid = self._reminder_of(item)
+            if rid and not self._reminders[rid].get("due"):
+                self._reminders[rid]["repeats"] = 0
+                self._schedule_repeat(rid)
+
+    @callback
+    def _end_reminders(self, items: list[dict[str, Any]]) -> None:
+        """Stored reminders were deleted on purpose: do not remind again."""
+        for item in items:
+            if rid := self._reminder_of(item):
+                self._reminders.pop(rid, None)
+                if unsub := self._reminder_unsubs.pop(rid, None):
+                    unsub()
 
     @callback
     def _schedule_reminder(self, rid: str, due: float) -> None:
@@ -977,10 +1024,20 @@ class PresenceNotifyManager:
     async def _async_remind_again(self, rid: str) -> None:
         """Send the reminder again as a normal notification (stored if nobody is home)."""
         rem = self._reminders[rid]
-        message = rem["message"] + self.texts["remind_count"].format(n=rem["count"])
+        snoozed = rem.pop("snoozed", False)
+        if self.someone_home():
+            if not snoozed:
+                rem["repeats"] = int(rem.get("repeats", 0)) + 1
+            self._schedule_repeat(rid)
+        elif not snoozed and any(i.get("tag") == rem["tag"] for i in self.pending):
+            # already waiting for the briefing, goes on from there
+            await self._async_save()
+            return
+        suffix = self.texts["remind_count"].format(n=rem["count"]) if rem["count"] else ""
+        message = rem["message"] + suffix
         announcement = rem.get("announcement")
         if announcement:
-            announcement += self.texts["remind_count"].format(n=rem["count"])
+            announcement += suffix
         await self._async_save()
         await self.async_send(
             rem["title"],
@@ -1174,6 +1231,7 @@ class PresenceNotifyManager:
         if not removed:
             return False
         self.pending = [i for i in self.pending if i.get("id") != item_id]
+        self._end_reminders(removed)
         self._archive_items(removed, cleared=dt_util.utcnow().isoformat())
         self._delete_snapshots(removed)
         if not self.pending:
@@ -1184,6 +1242,7 @@ class PresenceNotifyManager:
         return True
 
     async def async_clear(self) -> None:
+        self._end_reminders(self.pending)
         self._archive_items(self.pending, cleared=dt_util.utcnow().isoformat())
         self._delete_snapshots(self.pending)
         self.pending = []
@@ -1320,7 +1379,13 @@ class PresenceNotifyManager:
         if len(items) == 1:
             await self._push(title, message, _clean_data(data))
             return
-        with_image = [i for i in items if (i.get("data") or {}).get("image")]
+        # reminders get their own push, so "Done" / "Remind me later" are kept
+        reminders = [i for i in items if self._reminder_of(i)]
+        for item in reminders:
+            await self._push(item["title"], item["message"], _clean_data(item.get("data")))
+        with_image = [
+            i for i in items if i not in reminders and (i.get("data") or {}).get("image")
+        ]
         if len(with_image) == 1:
             # single picture: attach it to the briefing -> exactly one push
             await self._push(title, message, {"image": with_image[0]["data"]["image"]})
@@ -1347,6 +1412,8 @@ class PresenceNotifyManager:
             title, message, data = await self._compose(items)
             await self._push_items(items, title, message, data)
             self._prepared = (items, title, message)
+            self._resume_reminders(items)
+            await self._async_save()
 
     async def async_deliver(
         self, speakers: list[str] | None = None, only_ids: list[str] | None = None
@@ -1390,6 +1457,7 @@ class PresenceNotifyManager:
                     self._announce_to(speakers, f"{title}: {message}", True),
                 )
 
+            self._resume_reminders(items)
             self._delete_snapshots(items, delay=SNAPSHOT_KEEP_SECONDS)
             self.last_delivery = dt_util.utcnow()
             self._archive_items(

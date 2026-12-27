@@ -310,11 +310,15 @@
         },
         "reminder": {
           "name": "Als Erinnerung senden",
-          "description": "Der Push bekommt die Knöpfe „Erledigt“ und „Später erinnern“. Später: verschwindet von allen Handys und kommt nach dem Erinnerungsabstand erneut – Push und Ansage, mit Zähler („2-mal verschoben“); ist dann niemand zu Hause, wird sie gespeichert und kommt mit dem Briefing. „Erledigt“ (von irgendwem) oder presence_notify.clear mit der Kennung beendet sie. Eine Erinnerung läuft immer als Priorität Normal."
+          "description": "Der Push bekommt die Knöpfe „Erledigt“ und „Später erinnern“. Ohne Reaktion kommt sie nach dem Erinnerungsabstand erneut – Push und Ansage –, höchstens so oft wie eingestellt. Später: verschwindet bis dahin von allen Handys, mit Zähler („2-mal verschoben“). Ist dann niemand zu Hause, wird sie gespeichert, kommt mit dem Briefing und läuft ab da weiter. „Erledigt“ (von irgendwem) oder presence_notify.clear mit der Kennung beendet sie. Eine Erinnerung läuft immer als Priorität Normal."
         },
         "remind_every": {
           "name": "Erneut erinnern nach",
-          "description": "Minuten, bis „Später erinnern“ die Erinnerung erneut sendet. Standard: 60."
+          "description": "Minuten, bis die Erinnerung erneut kommt – ohne Reaktion oder nach „Später erinnern“. Standard: 60."
+        },
+        "remind_max": {
+          "name": "Höchstens wiederholen",
+          "description": "Wie oft die Erinnerung hintereinander erneut kommt, wenn niemand reagiert. „Später erinnern“ und die Heimkehr beginnen neu zu zählen. 0 = nur nach „Später erinnern“. Standard: 3."
         },
         "actions": {
           "name": "Aktionsknöpfe",

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.0b2 (beta)
+- **Reminders come again without a reaction:** if nobody presses "Done" or "Remind me later", the reminder is sent again after `remind_every` minutes (push and announcement; only push during quiet hours). New field `remind_max` for `presence_notify.send`: at most this many times in a row (default 3, `0` = only after "Remind me later" as before). This also applies to existing automations with `reminder: true`
+- **Reminders in the briefing:** if several notifications were missed, a reminder also gets its own push with "Done" and "Remind me later" (before, the buttons were lost in the summary). The time starts again after coming home
+- Deleting a stored reminder on the page or with "clear" also ends the reminder
+
 ## 0.8.0b1 (beta)
 - **Own page in the sidebar** ("Intelligence Service" / "Nachrichtendienst"), added automatically for every user, can be switched off in the general settings (new option "Sidebar page")
   - **Archive:** search, filter by type, sender and period, details per entry; clear the archive (administrators)

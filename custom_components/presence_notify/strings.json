@@ -310,11 +310,15 @@
         },
         "reminder": {
           "name": "Send as reminder",
-          "description": "The push gets the buttons \"Done\" and \"Remind me later\". Later: removed from all phones and sent again after the reminder interval – push and announcement, with a counter (\"snoozed 2 times\"); if nobody is home by then it is stored and comes with the briefing. Done (by anyone) or presence_notify.clear with the tag ends it. A reminder is always handled as priority normal."
+          "description": "The push gets the buttons \"Done\" and \"Remind me later\". Without a reaction it is sent again after the reminder interval – push and announcement – up to the maximum number of repetitions. Later: removed from all phones until then, with a counter (\"snoozed 2 times\"). If nobody is home by then it is stored, comes with the briefing and goes on from there. Done (by anyone) or presence_notify.clear with the tag ends it. A reminder is always handled as priority normal."
         },
         "remind_every": {
           "name": "Remind again after",
-          "description": "Minutes until \"Remind me later\" sends the reminder again. Default: 60."
+          "description": "Minutes until the reminder is sent again, without a reaction or after \"Remind me later\". Default: 60."
+        },
+        "remind_max": {
+          "name": "Repeat at most",
+          "description": "How many times in a row the reminder is sent again if nobody reacts. \"Remind me later\" and coming home start the count again. 0 = only after \"Remind me later\". Default: 3."
         },
         "actions": {
           "name": "Action buttons",

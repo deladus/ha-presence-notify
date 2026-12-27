@@ -115,6 +115,8 @@ ATTR_ANNOUNCEMENT = "announcement"
 ATTR_REMINDER = "reminder"
 ATTR_REMIND_EVERY = "remind_every"
 DEFAULT_REMIND_EVERY = 60
+ATTR_REMIND_MAX = "remind_max"
+DEFAULT_REMIND_MAX = 3
 
 PRIORITY_EMERGENCY = "emergency"
 PRIORITY_URGENT = "urgent"

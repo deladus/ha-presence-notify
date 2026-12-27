@@ -44,6 +44,7 @@ from .const import (
     ATTR_QUESTION,
     ATTR_RECIPIENTS,
     ATTR_REMIND_EVERY,
+    ATTR_REMIND_MAX,
     ATTR_REMINDER,
     ATTR_REMOVE_AFTER,
     ATTR_SPEAKERS,
@@ -90,6 +91,7 @@ SEND_SCHEMA = vol.Schema(
         vol.Optional(ATTR_ANNOUNCEMENT): cv.string,
         vol.Optional(ATTR_REMINDER, default=False): cv.boolean,
         vol.Optional(ATTR_REMIND_EVERY): vol.All(vol.Coerce(float), vol.Range(min=1, max=1440)),
+        vol.Optional(ATTR_REMIND_MAX): vol.All(vol.Coerce(int), vol.Range(min=0, max=20)),
         vol.Optional(ATTR_CLICK_URL): cv.string,
         vol.Optional(ATTR_ACTIONS): vol.All(
             cv.ensure_list,
@@ -170,6 +172,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             data.get(ATTR_REMIND_EVERY),
             data.get(ATTR_CLICK_URL),
             context=call.context,
+            remind_max=data.get(ATTR_REMIND_MAX),
         )
 
     async def _deliver(call: ServiceCall) -> None:

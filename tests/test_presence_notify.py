@@ -1355,6 +1355,114 @@ async def test_reminder_survives_reload(hass: HomeAssistant, freezer) -> None:
     assert entry.runtime_data._reminders == {}
 
 
+# ------------------------------------------------------------------ 0.8.0b2 reminders repeat
+
+
+async def _remind(hass, **extra):
+    await hass.services.async_call(DOMAIN, "send", {
+        "title": "W", "message": "Fertig", "reminder": True, "tag": "wm", **extra}, blocking=True)
+
+
+async def test_reminder_repeats_without_reaction_up_to_max(hass: HomeAssistant, freezer, monkeypatch) -> None:
+    calls = _register_services(hass)
+    _quiet(monkeypatch, False)
+    await _setup(hass, home=True)
+    await _remind(hass)
+    assert len(_pushes(calls, "Fertig")) == 2
+    tts = len(calls["tts"])
+    await _tick(hass, freezer, 59)
+    assert len(_pushes(calls, "Fertig")) == 2
+    await _tick(hass, freezer, 2)
+    again = _pushes(calls, "Fertig")
+    assert len(again) == 4 and again[-1].data["data"]["tag"] == "wm"
+    assert len(_rem_actions(again[-1])) == 2
+    assert len(calls["tts"]) > tts
+    for _ in range(5):
+        await _tick(hass, freezer, 61)
+    assert len(_pushes(calls, "Fertig")) == 2 * (1 + 3)
+    # "later" still works after the last one and starts the count again
+    hass.bus.async_fire("mobile_app_notification_action", {"action": _rem_actions(again[-1])[1]})
+    await hass.async_block_till_done()
+    for _ in range(6):
+        await _tick(hass, freezer, 61)
+    assert len(_pushes(calls, "Fertig (snoozed 1 times)")) == 2 * (1 + 3)
+
+
+async def test_reminder_max_zero_and_quiet_hours(hass: HomeAssistant, freezer, monkeypatch) -> None:
+    calls = _register_services(hass)
+    _quiet(monkeypatch, True)
+    await _setup(hass, home=True)
+    await _remind(hass, remind_max=0)
+    await _tick(hass, freezer, 61)
+    assert len(_pushes(calls, "Fertig")) == 2
+    await _remind(hass, remind_max=1)
+    await _tick(hass, freezer, 61)
+    assert len(_pushes(calls, "Fertig")) == 6
+    assert calls["tts"] == []
+
+
+async def test_reminder_clear_stops_repeating(hass: HomeAssistant, freezer) -> None:
+    calls = _register_services(hass)
+    entry = await _setup(hass, home=True)
+    await _remind(hass)
+    await hass.services.async_call(DOMAIN, "clear", {"tag": "wm"}, blocking=True)  # door opened
+    assert len(_pushes(calls, "clear_notification")) == 2
+    await _tick(hass, freezer, 61)
+    assert len(_pushes(calls, "Fertig")) == 2
+    assert entry.runtime_data._reminders == {}
+
+
+async def test_reminder_repeat_survives_reload(hass: HomeAssistant, freezer) -> None:
+    calls = _register_services(hass)
+    entry = await _setup(hass, home=True)
+    await _remind(hass)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    await _tick(hass, freezer, 61)
+    assert len(_pushes(calls, "Fertig")) == 4
+
+
+async def test_reminder_in_briefing_gets_own_push_and_goes_on(hass: HomeAssistant, freezer) -> None:
+    calls = _register_services(hass)
+    entry = await _setup(hass, home=False)
+    mgr = entry.runtime_data
+    await _remind(hass)
+    await hass.services.async_call(DOMAIN, "send", {"title": "Post", "message": "da"}, blocking=True)
+    for _ in range(4):
+        await _tick(hass, freezer, 61)  # away: nothing piles up
+    assert calls["push"] == [] and [i["count"] for i in mgr.pending] == [1, 1]
+    hass.states.async_set("person.dennis", "home")
+    await hass.async_block_till_done()
+    own = _pushes(calls, "Fertig")
+    assert len(own) == 1 and own[0].data["data"]["tag"] == "wm" and len(_rem_actions(own[0])) == 2
+    assert len(calls["push"]) == 2  # briefing + reminder
+    await mgr.async_deliver()
+    await hass.async_block_till_done()
+    assert mgr.pending == [] and len(calls["push"]) == 2
+    await _tick(hass, freezer, 61)
+    assert len(_pushes(calls, "Fertig")) == 2
+    # door opened: over
+    await hass.services.async_call(DOMAIN, "clear", {"tag": "wm"}, blocking=True)
+    await _tick(hass, freezer, 61)
+    assert len(_pushes(calls, "Fertig")) == 2
+
+
+async def test_reminder_everyone_leaves_before_repeat(hass: HomeAssistant, freezer) -> None:
+    calls = _register_services(hass)
+    entry = await _setup(hass, home=True)
+    await _remind(hass)
+    hass.states.async_set("person.dennis", "not_home")
+    hass.states.async_set("person.christos", "not_home")
+    await hass.async_block_till_done()
+    for _ in range(4):
+        await _tick(hass, freezer, 61)
+    assert len(_pushes(calls, "Fertig")) == 2
+    assert [(i["message"], i["count"]) for i in entry.runtime_data.pending] == [("Fertig", 1)]
+    # deleting it from the store ends the reminder
+    assert await entry.runtime_data.async_delete_pending(entry.runtime_data.pending[0]["id"])
+    assert entry.runtime_data._reminders == {}
+
+
 def _setup_alexa_ask(hass, monkeypatch):
     script_calls: list[ServiceCall] = []
     alexa: list[ServiceCall] = []
